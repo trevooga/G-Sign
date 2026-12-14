@@ -1,0 +1,80 @@
+name: CI and production deployment
+on:
+  push:
+  pull_request:
+  workflow_dispatch:
+permissions:
+  contents: read
+concurrency:
+  group: g-sign-${{ github.ref }}
+  cancel-in-progress: false
+jobs:
+  checks:
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+      - uses: actions/setup-go@d8cbb8045d7f43706b9177cceb36c1f91a6644d5 # v7.1.0
+        with:
+          go-version-file: go.mod
+      - uses: actions/setup-python@6d4fd22b20465ccc0f7354476588e8df7c9ca0e0 # v7.1.0
+        with:
+          python-version: '3.13'
+          cache: pip
+          cache-dependency-path: python/requirements.txt
+      - run: python -m pip install --require-hashes -r python/requirements.txt
+      - run: go test -race ./...
+      - run: go vet ./...
+      - run: G_SIGN_TEST_PYTHON=python go test ./internal/connect -run TestPythonProtocolOffline
+      - run: python -m unittest discover -s tests -p 'test_*.py'
+      - run: node --test tests/charts.test.cjs
+      - name: Check browser scripts
+        run: |
+          for script in internal/web/assets/*.js; do node --check "$script"; done
+  deploy:
+    needs: checks
+    if: github.event_name == 'push' && github.ref == 'refs/heads/main'
+    runs-on: ubuntu-latest
+    timeout-minutes: 25
+    env:
+      COMMIT_SHA: ${{ github.sha }}
+      DEPLOY_HOST: trevooga.ru
+      DEPLOY_USER: gsign-ci
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+      - name: Build the tested revision
+        run: docker build --label "org.opencontainers.image.revision=$COMMIT_SHA" -t "g-sign:commit-$COMMIT_SHA" .
+      - name: Package immutable image and source
+        run: |
+          set -euo pipefail
+          release_dir="$RUNNER_TEMP/g-sign-release"
+          mkdir -p "$release_dir"
+          docker save "g-sign:commit-$COMMIT_SHA" | gzip -n > "$release_dir/image.tar.gz"
+          git archive --format=tar.gz -o "$release_dir/source.tar.gz" "$COMMIT_SHA"
+          RELEASE_DIR="$release_dir" python3 - <<'PYCODE'
+          import hashlib,json,os,pathlib
+          root=pathlib.Path(os.environ['RELEASE_DIR'])
+          result={'sha':os.environ['COMMIT_SHA']}
+          for name in ('image.tar.gz','source.tar.gz'):
+              with open(root/name,'rb') as f: result[name]=hashlib.file_digest(f,'sha256').hexdigest()
+          (root/'release.json').write_text(json.dumps(result))
+          PYCODE
+          tar -cf "$RUNNER_TEMP/g-sign-bundle.tar" -C "$release_dir" image.tar.gz source.tar.gz release.json
+      - name: Deploy with the restricted server identity
+        env:
+          DEPLOY_SSH_KEY: ${{ secrets.DEPLOY_SSH_KEY }}
+          DEPLOY_KNOWN_HOSTS: ${{ secrets.DEPLOY_KNOWN_HOSTS }}
+        run: |
+          set -euo pipefail
+          test -n "$DEPLOY_SSH_KEY"
+          test -n "$DEPLOY_KNOWN_HOSTS"
+          key="$RUNNER_TEMP/g-sign-deploy-key"
+          hosts="$RUNNER_TEMP/g-sign-known-hosts"
+          trap 'rm -f "$key" "$hosts"' EXIT
+          umask 077
+          printf '%s\n' "$DEPLOY_SSH_KEY" > "$key"
+          printf '%s\n' "$DEPLOY_KNOWN_HOSTS" > "$hosts"
+          ssh -T -i "$key" -o IdentitiesOnly=yes -o BatchMode=yes -o StrictHostKeyChecking=yes -o UserKnownHostsFile="$hosts" -o ConnectTimeout=20 "$DEPLOY_USER@$DEPLOY_HOST" "deploy $COMMIT_SHA" < "$RUNNER_TEMP/g-sign-bundle.tar"
+          ssh -T -i "$key" -o IdentitiesOnly=yes -o BatchMode=yes -o StrictHostKeyChecking=yes -o UserKnownHostsFile="$hosts" "$DEPLOY_USER@$DEPLOY_HOST" status
+      - name: Check public HTTPS
+        run: curl --fail --silent --show-error --retry 5 --retry-delay 2 https://g-sign.trevooga.ru/health

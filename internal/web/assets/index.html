@@ -1,0 +1,70 @@
+<!doctype html>
+<html lang="ru">
+  <head>
+    <meta charset="utf-8" />
+    <meta
+      name="viewport"
+      content="width=device-width, initial-scale=1, viewport-fit=cover, interactive-widget=resizes-content"
+    />
+    <meta name="theme-color" content="#101619" />
+    <title>G-Sign — Garmin в Telegram</title>
+    <link rel="icon" href="/icon.svg" type="image/svg+xml" />
+    <link rel="stylesheet" href="/style.css" />
+    <script src="https://telegram.org/js/telegram-web-app.js?65" defer></script>
+    <script src="/charts.js" defer></script>
+    <script src="/connect.js" defer></script>
+    <script src="/workout-visual.js" defer></script>
+    <script src="/forecast.js" defer></script>
+    <script src="/planner.js" defer></script>
+    <script src="/app.js" defer></script>
+    <script src="/keyboard.js" defer></script>
+  </head>
+  <body>
+    <div id="app-scroll" class="app-scroll">
+      <div class="shell">
+        <header>
+          <a class="brand" href="/" aria-label="G-Sign, главная"
+            ><span class="brand-icon">G</span>G-Sign<span class="brand-dot"
+              >●</span
+            ></a
+          ><span class="header-note">YOUR DAILY SIGNAL</span>
+        </header>
+        <main>
+          <div id="banner" class="banner" hidden></div>
+          <div class="heading">
+            <div>
+              <p class="eyebrow" id="date-label">GARMIN CONNECT</p>
+              <h1 id="page-title">Ваш ритм.</h1>
+              <p class="subtitle" id="subtitle">
+                Активность, сон и восстановление в одном месте.
+              </p>
+            </div>
+            <button id="sync" class="sync-button" type="button">
+              ↻ Обновить
+            </button>
+          </div>
+          <p id="status" class="status" role="status">Загрузка данных…</p>
+          <div id="error" class="error" role="alert" hidden></div>
+          <div id="period" class="period" aria-label="Период">
+            <button data-days="1" aria-pressed="true">День</button
+            ><button data-days="7" aria-pressed="false">Неделя</button
+            ><button data-days="30" aria-pressed="false">Месяц</button>
+          </div>
+          <section id="content" aria-live="polite"></section>
+        </main>
+        <footer>
+          <span>G-Sign</span
+          ><span>Данные после синхронизации с Garmin Connect</span>
+        </footer>
+      </div>
+    </div>
+    <nav id="nav" aria-label="Разделы">
+      <button data-tab="overview" aria-current="page">
+        <span>◈</span>Обзор</button
+      ><button data-tab="sleep"><span>☾</span>Сон</button
+      ><button data-tab="workouts"><span>↗</span>Тренировки</button
+      ><button data-tab="analytics"><span>▥</span>Аналитика</button
+      ><button data-tab="settings"><span>⚙</span>Настройки</button>
+    </nav>
+  </body>
+</html>

@@ -1,0 +1,102 @@
+package store
+
+import (
+	"database/sql"
+	"g-sign/internal/model"
+	"path/filepath"
+	"testing"
+)
+
+func TestDurabilityUpsertAndDisconnect(t *testing.T) {
+	path := filepath.Join(t.TempDir(), "db.sqlite")
+	s, e := Open(path)
+	if e != nil {
+		t.Fatal(e)
+	}
+	if e = s.ReplaceGarmin([]byte("encrypted-key")); e != nil {
+		t.Fatal(e)
+	}
+	for i := 1; i <= 2; i++ {
+		if e = s.Save([]model.Day{{Date: "2026-12-13", Steps: model.Ptr(float64(i * 100))}}, []model.Activity{{ID: "100", Date: "2026-12-13", Seconds: float64(i * 60)}}); e != nil {
+			t.Fatal(e)
+		}
+	}
+	if _, e = s.AddPlan(model.Plan{Date: "2026-12-14", Title: "Run", Minutes: 40}); e != nil {
+		t.Fatal(e)
+	}
+	if e = s.MarkDelivered("2026-12-13/10"); e != nil {
+		t.Fatal(e)
+	}
+	s.Close()
+	s, e = Open(path)
+	if e != nil {
+		t.Fatal(e)
+	}
+	defer s.Close()
+	days, e := s.Days("2026-12-01", "2026-12-31")
+	if e != nil || len(days) != 1 || *days[0].Steps != 200 {
+		t.Fatal("upsert/durability failed", e, days)
+	}
+	as, e := s.Activities("2026-12-01", "2026-12-31")
+	if e != nil || len(as) != 1 || as[0].Seconds != 120 {
+		t.Fatal("activity duplicate")
+	}
+	if ok, e := s.Delivered("2026-12-13/10"); e != nil || !ok {
+		t.Fatal("delivery persistence failed")
+	}
+	if e = s.ReplaceGarmin(nil); e != nil {
+		t.Fatal(e)
+	}
+	days, _ = s.Days("2026-01-01", "2026-12-31")
+	plans, _ := s.Plans()
+	key, _ := s.Get("garmin_key")
+	if len(days) != 0 || len(plans) != 1 || len(key) != 0 {
+		t.Fatal("disconnect did not clear only Garmin account data")
+	}
+}
+
+func TestLegacyPlanMigrationAndStructuredPlanRoundTrip(t *testing.T) {
+	path := filepath.Join(t.TempDir(), "old.db")
+	db, e := sql.Open("sqlite3", path)
+	if e != nil {
+		t.Fatal(e)
+	}
+	_, e = db.Exec("CREATE TABLE plans (id INTEGER PRIMARY KEY AUTOINCREMENT,date TEXT NOT NULL,title TEXT NOT NULL,minutes INTEGER NOT NULL,notes TEXT NOT NULL); INSERT INTO plans(date,title,minutes,notes) VALUES('2026-12-15','Existing',45,'original')")
+	db.Close()
+	if e != nil {
+		t.Fatal(e)
+	}
+	s, e := Open(path)
+	if e != nil {
+		t.Fatal(e)
+	}
+	defer s.Close()
+	plans, e := s.Plans()
+	if e != nil || len(plans) != 1 || plans[0].Title != "Existing" || plans[0].Minutes != 45 || plans[0].Workout != nil {
+		t.Fatal("legacy plan lost", e)
+	}
+	p := plans[0]
+	p.Time = "19:30"
+	p.Workout = &model.Workout{Sport: "running", Steps: []model.WorkoutStep{{Kind: "active", Duration: model.Criterion{Type: "distance", Value: 200}, Target: model.Target{Type: "hr_zone", Zone: 2}}}}
+	if e = s.UpdatePlan(p); e != nil {
+		t.Fatal(e)
+	}
+	read, e := s.Plan(p.ID)
+	if e != nil || read.Workout == nil || read.Time != "19:30" || read.Workout.Steps[0].Duration.Value != 200 {
+		t.Fatal("structured plan not preserved", e)
+	}
+	if e = s.Put("sleep_detail:2026-12-13", []byte("old account cache")); e != nil {
+		t.Fatal(e)
+	}
+	if e = s.ReplaceGarmin(nil); e != nil {
+		t.Fatal(e)
+	}
+	cache, e := s.Get("sleep_detail:2026-12-13")
+	if e != nil || len(cache) != 0 {
+		t.Fatal("previous Garmin account's detail cache retained")
+	}
+	read, e = s.Plan(p.ID)
+	if e != nil || read.Workout == nil {
+		t.Fatal("Garmin disconnect deleted plan")
+	}
+}

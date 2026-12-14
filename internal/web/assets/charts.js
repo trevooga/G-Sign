@@ -1,0 +1,536 @@
+/* Shared time-series chart. Full-resolution data is retained for zoom and inspection. */
+(function (scope) {
+  "use strict";
+  const memories = new Map();
+  const lower = (a, x) => {
+    let l = 0,
+      r = a.length;
+    while (l < r) {
+      const m = (l + r) >>> 1;
+      if (a[m].x < x) l = m + 1;
+      else r = m;
+    }
+    return l;
+  };
+  function clock(t) {
+    t = Math.max(0, Math.round(t));
+    return `${String(Math.floor(t / 3600)).padStart(2, "0")}:${String(Math.floor(t / 60) % 60).padStart(2, "0")}:${String(t % 60).padStart(2, "0")}`;
+  }
+  function parseClock(s) {
+    if (!/^\d{1,5}:[0-5]\d(?::[0-5]\d)?$/.test(s.trim())) return null;
+    const p = s.trim().split(":").map(Number);
+    return p[0] * 3600 + p[1] * 60 + (p[2] || 0);
+  }
+  function clampWindow(a, b, total) {
+    total = Math.max(1, total);
+    let span = Math.min(total, Math.max(Math.min(5, total), b - a));
+    a = Math.max(0, Math.min(total - span, a));
+    return [a, a + span];
+  }
+  function extent(points, a, b) {
+    let min = Infinity,
+      max = -Infinity;
+    for (let i = lower(points, a); i < points.length && points[i].x <= b; i++) {
+      min = Math.min(min, points[i].y);
+      max = Math.max(max, points[i].y);
+    }
+    if (!Number.isFinite(min)) return null;
+    const pad = Math.max((max - min) * 0.08, Math.abs(max) * 0.005, 0.1);
+    return [min - pad, max + pad];
+  }
+  function gapLimit(points) {
+    const deltas = [];
+    for (let i = 1; i < points.length && deltas.length < 501; i++) {
+      const d = points[i].x - points[i - 1].x;
+      if (d > 0) deltas.push(d);
+    }
+    deltas.sort((a, b) => a - b);
+    return Math.max(60, (deltas[Math.floor(deltas.length / 2)] || 30) * 4);
+  }
+  // Min/max buckets preserve narrow peaks; null separators preserve recording gaps.
+  function sample(points, a, b, width, gap = Infinity) {
+    if (!points.length) return [];
+    const first = Math.max(0, lower(points, a) - 1),
+      last = Math.min(points.length, lower(points, b) + 1),
+      out = [];
+    let bucket = -1,
+      group = [];
+    const flush = () => {
+      if (!group.length) return;
+      let lo = group[0],
+        hi = group[0];
+      for (const p of group) {
+        if (p.y < lo.y) lo = p;
+        if (p.y > hi.y) hi = p;
+      }
+      const chosen = [group[0], lo, hi, group.at(-1)].sort((x, y) => x.x - y.x);
+      for (const p of chosen) if (out.at(-1) !== p) out.push(p);
+      group = [];
+    };
+    for (let i = first; i < last; i++) {
+      const p = points[i];
+      if (i > first && p.x - points[i - 1].x > gap) {
+        flush();
+        out.push(null);
+        bucket = -1;
+      }
+      const k = Math.floor(
+        ((p.x - a) / Math.max(1, b - a)) * Math.max(1, width),
+      );
+      if (k !== bucket) {
+        flush();
+        bucket = k;
+      }
+      group.push(p);
+    }
+    flush();
+    return out;
+  }
+  function create(detail, options = {}) {
+    const E = (tag, cls, text) => {
+      const e = document.createElement(tag);
+      if (cls) e.className = cls;
+      if (text !== undefined) e.textContent = text;
+      return e;
+    };
+    const root = E("div", "interactive-chart"),
+      series = (detail.series || []).filter((s) => s.points?.length);
+    if (!series.length) {
+      root.append(
+        E("p", "empty", "Для этой записи нет доступных временных рядов."),
+      );
+      (detail.notes || []).forEach((n) => root.append(E("p", "note", n)));
+      return root;
+    }
+    const total = Math.max(
+        1,
+        Number(detail.duration) ||
+          Math.max(...series.map((s) => s.points.at(-1).x)),
+      ),
+      key = options.key || detail.kind + ":" + detail.start;
+    const saved = memories.get(key);
+    let range = saved
+        ? clampWindow(saved.range[0], saved.range[1], total)
+        : [0, total],
+      selected = new Set(
+        saved?.selected || series.slice(0, 2).map((s) => s.id),
+      ),
+      mode = "select",
+      hover = null,
+      raf = 0,
+      drag = null,
+      pinch = null,
+      rect = null;
+    selected = new Set(
+      [...selected].filter((id) => series.some((s) => s.id === id)),
+    );
+    if (!selected.size) selected.add(series[0].id);
+    const controls = E("div", "chart-controls"),
+      legend = E("div", "chart-legend"),
+      canvas = E("canvas", "timeline-canvas"),
+      readout = E("div", "chart-readout"),
+      rangeLabel = E("p", "chart-range"),
+      message = E("p", "note");
+    canvas.setAttribute("role", "img");
+    canvas.setAttribute(
+      "aria-label",
+      detail.title + " — выберите участок для приближения",
+    );
+    canvas.tabIndex = 0;
+    const button = (text, action) => {
+      const b = E("button", "", text);
+      b.type = "button";
+      b.addEventListener("click", action);
+      return b;
+    };
+    const setRange = (a, b) => {
+      range = clampWindow(a, b, total);
+      remember();
+      schedule();
+    };
+    function zoom(factor, anchor = (range[0] + range[1]) / 2, ratio = 0.5) {
+      const span = (range[1] - range[0]) * factor;
+      setRange(anchor - span * ratio, anchor + span * (1 - ratio));
+    }
+    controls.append(
+      button("＋ Приблизить", () => zoom(0.5)),
+      button("− Отдалить", () => zoom(2)),
+      button("Весь график", () => setRange(0, total)),
+    );
+    const panButton = button("Режим: выделение", () => {
+      mode = mode === "select" ? "pan" : "select";
+      panButton.textContent =
+        mode === "pan" ? "Режим: перемещение" : "Режим: выделение";
+    });
+    controls.append(panButton);
+    const scaleLabels = new Map();
+    series.forEach((s, i) => {
+      const label = E("label", "chart-series series-" + s.id),
+        input = E("input");
+      input.type = "checkbox";
+      input.setAttribute("aria-label", s.name + " · " + s.unit);
+      input.checked = selected.has(s.id);
+      input.addEventListener("change", () => {
+        if (input.checked) selected.add(s.id);
+        else selected.delete(s.id);
+        remember();
+        schedule();
+      });
+      const scale = E("small", "series-scale");
+      scaleLabels.set(s.id, scale);
+      label.append(
+        input,
+        document.createTextNode(s.name + " · " + s.unit),
+        scale,
+      );
+      legend.append(label);
+    });
+    const exact = E("form", "chart-exact"),
+      from = E("input"),
+      to = E("input");
+    from.type = to.type = "text";
+    from.inputMode = to.inputMode = "text";
+    from.setAttribute("aria-label", "Начало участка, часы:минуты:секунды");
+    to.setAttribute("aria-label", "Конец участка, часы:минуты:секунды");
+    from.placeholder = to.placeholder = "01:40:00";
+    const apply = E("button", "", "Показать участок");
+    apply.type = "submit";
+    exact.append(
+      E("label", "", "От начала записи:"),
+      from,
+      E("span", "", "—"),
+      to,
+      apply,
+    );
+    exact.addEventListener("submit", (e) => {
+      e.preventDefault();
+      const a = parseClock(from.value),
+        b = parseClock(to.value);
+      if (a == null || b == null || a < 0 || b <= a || b > total) {
+        message.textContent =
+          "Укажите начало и конец в формате ЧЧ:ММ:СС, в пределах записи.";
+        return;
+      }
+      message.textContent = "";
+      setRange(a, b);
+    });
+    if (detail.kind === "trend") exact.hidden = true;
+    root.append(
+      legend,
+      controls,
+      rangeLabel,
+      canvas,
+      readout,
+      exact,
+      message,
+      E(
+        "p",
+        "note",
+        "Выделите участок или сведите/разведите два пальца. Касание показывает значения. У каждого ряда — своя шкала; значения указаны в исходных единицах.",
+      ),
+    );
+    (detail.notes || []).forEach((n) => root.append(E("p", "note", n)));
+    const gapById = new Map(
+      series.map((s) => [
+        s.id,
+        detail.kind === "trend" ? 86400 * 1.5 : gapLimit(s.points),
+      ]),
+    );
+    function remember() {
+      memories.set(key, { range: [...range], selected: [...selected] });
+      if (memories.size > 100) memories.delete(memories.keys().next().value);
+    }
+    function formatTime(t) {
+      if (detail.kind === "sleep" || detail.kind === "trend") {
+        return new Intl.DateTimeFormat(
+          "ru-RU",
+          detail.kind === "trend"
+            ? { timeZone: "UTC", day: "2-digit", month: "2-digit" }
+            : {
+                timeZone: options.timezone || "Europe/Moscow",
+                hour: "2-digit",
+                minute: "2-digit",
+                second: "2-digit",
+              },
+        ).format(new Date((detail.start + t) * 1000));
+      }
+      return clock(t);
+    }
+    const number = (v) =>
+      Number(v).toLocaleString("ru-RU", { maximumFractionDigits: 2 });
+    function inspect(t) {
+      readout.replaceChildren();
+      if (t == null) {
+        readout.append(
+          E("span", "muted", "Коснитесь графика, чтобы посмотреть измерения."),
+        );
+        return;
+      }
+      readout.append(E("strong", "", formatTime(t)));
+      for (const s of series) {
+        if (!selected.has(s.id)) continue;
+        const i = lower(s.points, t),
+          choices = [s.points[i - 1], s.points[i]]
+            .filter(Boolean)
+            .sort((a, b) => Math.abs(a.x - t) - Math.abs(b.x - t)),
+          p = choices[0],
+          value =
+            p && Math.abs(p.x - t) <= gapById.get(s.id) / 2
+              ? number(p.y) + " " + s.unit + " (" + formatTime(p.x) + ")"
+              : "нет измерения";
+        readout.append(E("span", "", s.name + ": " + value));
+      }
+    }
+    function schedule() {
+      if (!raf) raf = requestAnimationFrame(draw);
+    }
+    function draw() {
+      raf = 0;
+      if (!root.isConnected) return;
+      const w = Math.max(250, canvas.getBoundingClientRect().width),
+        h = 290,
+        dpr = Math.min(2, window.devicePixelRatio || 1);
+      canvas.width = Math.round(w * dpr);
+      canvas.height = Math.round(h * dpr);
+      const ctx = canvas.getContext("2d");
+      ctx.scale(dpr, dpr);
+      ctx.clearRect(0, 0, w, h);
+      rect = { left: 48, top: 18, width: Math.max(150, w - 98), height: 226 };
+      const { left, top, width, height } = rect,
+        x = (t) => left + ((t - range[0]) / (range[1] - range[0])) * width;
+      ctx.font = "10px system-ui";
+      ctx.lineWidth = 1;
+      ctx.strokeStyle = "#354047";
+      ctx.fillStyle = "#a3b0b4";
+      for (let i = 0; i < 5; i++) {
+        const y = top + (height * i) / 4;
+        ctx.beginPath();
+        ctx.moveTo(left, y);
+        ctx.lineTo(left + width, y);
+        ctx.stroke();
+      }
+      for (let i = 0; i <= 4; i++) {
+        const t = range[0] + ((range[1] - range[0]) * i) / 4;
+        ctx.textAlign = "center";
+        ctx.fillText(formatTime(t), x(t), top + height + 23);
+      }
+      let axis = 0;
+      ctx.save();
+      ctx.beginPath();
+      ctx.rect(left, top, width, height);
+      ctx.clip();
+      for (const s of series) {
+        if (!selected.has(s.id)) continue;
+        const limits = extent(s.points, range[0], range[1]);
+        if (!limits) continue;
+        const y = (v) =>
+          top + height - ((v - limits[0]) / (limits[1] - limits[0])) * height;
+        ctx.strokeStyle =
+          s.color ||
+          ["#ff958d", "#d5fa66", "#c3b4ff", "#83d9db", "#ffca80", "#87afff"][
+            axis % 6
+          ];
+        ctx.lineWidth = 1.6;
+        ctx.beginPath();
+        let drawing = false;
+        for (const p of sample(
+          s.points,
+          range[0],
+          range[1],
+          width,
+          gapById.get(s.id),
+        )) {
+          if (p === null) {
+            drawing = false;
+            continue;
+          }
+          if (!drawing) {
+            ctx.moveTo(x(p.x), y(p.y));
+            drawing = true;
+          } else ctx.lineTo(x(p.x), y(p.y));
+        }
+        ctx.stroke();
+        if (s.points.length === 1) {
+          const p = s.points[0];
+          ctx.beginPath();
+          ctx.arc(x(p.x), y(p.y), 3, 0, Math.PI * 2);
+          ctx.fillStyle = s.color;
+          ctx.fill();
+        }
+        axis++;
+      }
+      if (hover != null && hover >= range[0] && hover <= range[1]) {
+        ctx.strokeStyle = "#c9d1c5";
+        ctx.setLineDash([3, 3]);
+        ctx.beginPath();
+        ctx.moveTo(x(hover), top);
+        ctx.lineTo(x(hover), top + height);
+        ctx.stroke();
+        ctx.setLineDash([]);
+      }
+      if (drag?.type === "select") {
+        ctx.fillStyle = "#d5fa6628";
+        const a = Math.min(drag.x, drag.current),
+          b = Math.max(drag.x, drag.current);
+        ctx.fillRect(a, top, b - a, height);
+      }
+      ctx.restore();
+      axis = 0;
+      for (const s of series) {
+        const scaleLabel = scaleLabels.get(s.id);
+        if (!selected.has(s.id)) {
+          scaleLabel.textContent = "";
+          continue;
+        }
+        const limits = extent(s.points, range[0], range[1]);
+        if (!limits) {
+          scaleLabel.textContent = "Нет данных на участке";
+          continue;
+        }
+        scaleLabel.textContent =
+          "Шкала " + number(limits[0]) + "–" + number(limits[1]);
+        if (axis < 2) {
+          ctx.fillStyle = s.color;
+          ctx.textAlign = axis === 0 ? "right" : "left";
+          const ax = axis === 0 ? left - 6 : left + width + 6;
+          ctx.fillText(number(limits[1]), ax, top + 9);
+          ctx.fillText(number(limits[0]), ax, top + height);
+        }
+        axis++;
+      }
+      rangeLabel.textContent = `${formatTime(range[0])} — ${formatTime(range[1])} · участок ${clock(range[1] - range[0])}`;
+      if (document.activeElement !== from) from.value = clock(range[0]);
+      if (document.activeElement !== to) to.value = clock(range[1]);
+      inspect(hover);
+    }
+    function coords(e) {
+      const b = canvas.getBoundingClientRect();
+      return {
+        x: Math.max(
+          rect?.left || 0,
+          Math.min(
+            (rect?.left || 0) + (rect?.width || b.width),
+            e.clientX - b.left,
+          ),
+        ),
+        y: e.clientY - b.top,
+      };
+    }
+    function at(x, windowRange = range) {
+      return (
+        windowRange[0] +
+        ((x - rect.left) / rect.width) * (windowRange[1] - windowRange[0])
+      );
+    }
+    const pointers = new Map();
+    canvas.addEventListener("pointerdown", (e) => {
+      if (!rect) return;
+      const p = coords(e);
+      pointers.set(e.pointerId, p);
+      canvas.setPointerCapture(e.pointerId);
+      if (pointers.size === 2) {
+        const [a, b] = [...pointers.values()];
+        pinch = {
+          distance: Math.max(1, Math.hypot(a.x - b.x, a.y - b.y)),
+          range: [...range],
+          anchor: at((a.x + b.x) / 2),
+        };
+        drag = null;
+      } else if (pointers.size === 1) {
+        drag = {
+          type: mode === "pan" ? "pan" : "select",
+          x: p.x,
+          current: p.x,
+          range: [...range],
+        };
+        hover = at(p.x);
+      }
+      schedule();
+    });
+    canvas.addEventListener("pointermove", (e) => {
+      if (!rect) return;
+      const p = coords(e);
+      hover = at(p.x);
+      if (pointers.has(e.pointerId)) pointers.set(e.pointerId, p);
+      if (pointers.size === 2 && pinch) {
+        const [a, b] = [...pointers.values()],
+          span =
+            ((pinch.range[1] - pinch.range[0]) * pinch.distance) /
+            Math.max(1, Math.hypot(a.x - b.x, a.y - b.y)),
+          ratio = ((a.x + b.x) / 2 - rect.left) / rect.width;
+        setRange(
+          pinch.anchor - span * ratio,
+          pinch.anchor + span * (1 - ratio),
+        );
+      } else if (pointers.size === 1 && drag) {
+        drag.current = p.x;
+        if (drag.type === "pan") {
+          const delta =
+            ((p.x - drag.x) / rect.width) * (drag.range[1] - drag.range[0]);
+          setRange(drag.range[0] - delta, drag.range[1] - delta);
+        }
+      }
+      schedule();
+    });
+    function up(e) {
+      if (
+        drag?.type === "select" &&
+        pointers.size === 1 &&
+        Math.abs(drag.current - drag.x) > 8
+      ) {
+        const a = at(Math.min(drag.x, drag.current), drag.range),
+          b = at(Math.max(drag.x, drag.current), drag.range);
+        setRange(a, b);
+      }
+      pointers.delete(e.pointerId);
+      drag = null;
+      pinch = null;
+      schedule();
+    }
+    canvas.addEventListener("pointerup", up);
+    canvas.addEventListener("pointercancel", (e) => {
+      pointers.delete(e.pointerId);
+      drag = null;
+      pinch = null;
+      schedule();
+    });
+    canvas.addEventListener(
+      "wheel",
+      (e) => {
+        if (!rect) return;
+        e.preventDefault();
+        const p = coords(e),
+          ratio = (p.x - rect.left) / rect.width;
+        zoom(e.deltaY > 0 ? 1.25 : 0.8, at(p.x), ratio);
+      },
+      { passive: false },
+    );
+    canvas.addEventListener("keydown", (e) => {
+      if (e.key === "+" || e.key === "=") {
+        e.preventDefault();
+        zoom(0.5);
+      }
+      if (e.key === "-") {
+        e.preventDefault();
+        zoom(2);
+      }
+      if (e.key === "ArrowRight" || e.key === "ArrowLeft") {
+        e.preventDefault();
+        const shift =
+          (range[1] - range[0]) * 0.2 * (e.key === "ArrowRight" ? 1 : -1);
+        setRange(range[0] + shift, range[1] + shift);
+      }
+    });
+    const observer = new ResizeObserver(() => schedule());
+    observer.observe(root);
+    root.dispose = () => {
+      observer.disconnect();
+      if (raf) cancelAnimationFrame(raf);
+    };
+    schedule();
+    return root;
+  }
+  const api = { create, clock, parseClock, clampWindow, sample, extent, lower };
+  if (typeof module !== "undefined" && module.exports) module.exports = api;
+  else scope.GSignCharts = api;
+})(typeof window === "undefined" ? globalThis : window);
