@@ -170,183 +170,77 @@
       }
       head2.append(E("h2", "", "Шаг за шагом"), years);
       heat.append(head2);
-      const view = E("div", "heatmap-viewport"),
-        tooltip = E("div", "heatmap-tooltip"),
-        ns = "http://www.w3.org/2000/svg",
-        cells = document.createElementNS(ns, "svg"),
-        controls = E("div", "heatmap-controls");
-      cells.classList.add("heatmap-fit");
-      cells.setAttribute("aria-label", "Календарь шагов");
-      cells.setAttribute("preserveAspectRatio", "none");
-      tooltip.setAttribute("role", "tooltip");
+      const controls = E("div", "month-heat-controls"),
+        view = E("div", "month-heat-view"),
+        monthLabel = E("strong"),
+        tooltip = E("div", "heatmap-tooltip");
       tooltip.hidden = true;
-      view.append(cells, tooltip);
-      heat.append(view, controls);
-      root.append(heat);
-      let zoom = 1,
-        pan = { x: 0, y: 0 },
-        pinch = null;
-      const pointers = new Map();
-      function transform() {
-        cells.style.transform = `translate(${pan.x}px,${pan.y}px) scale(${zoom})`;
-      }
-      function scale(value) {
-        zoom = Math.max(1, Math.min(5, value));
-        if (zoom === 1) pan = { x: 0, y: 0 };
-        tooltip.hidden = true;
-        transform();
-      }
-      for (const [icon, label, action] of [
-        ["+", "Приблизить календарь", () => scale(zoom * 1.5)],
-        ["−", "Отдалить календарь", () => scale(zoom / 1.5)],
-        ["⛶", "Показать весь год", () => scale(1)],
-      ]) {
-        const b = B(icon, action, "glass-control");
-        b.setAttribute("aria-label", label);
-        controls.append(b);
-      }
-      function inspect(e) {
-        const target = (
-          document.elementFromPoint(e.clientX, e.clientY) || e.target
-        ).closest?.("[data-date]");
-        if (!target || pointers.size > 1) {
-          tooltip.hidden = true;
-          return;
-        }
-        tooltip.textContent = target.dataset.label;
+      tooltip.setAttribute("role", "tooltip");
+      let year = result.year, month = new Date().getMonth(), wholeYear = false;
+      let days = result.days, request = 0, tooltipTimer;
+      heat.append(tooltip);
+      function showCell(cell) {
+        clearTimeout(tooltipTimer);
+        const r = cell.getBoundingClientRect();
+        tooltip.textContent = cell.title;
         tooltip.hidden = false;
-        const r = view.getBoundingClientRect();
-        tooltip.style.left =
-          Math.max(4, Math.min(r.width - 180, e.clientX - r.left - 80)) + "px";
-        tooltip.style.top = Math.max(0, e.clientY - r.top - 48) + "px";
+        tooltip.style.left = Math.max(0, Math.min(heat.clientWidth - 180, cell.offsetLeft)) + "px";
+        tooltip.style.top = (cell.getBoundingClientRect().top - heat.getBoundingClientRect().top - 35) + "px";
+        tooltipTimer = setTimeout(() => { tooltip.hidden = true; }, 1800);
       }
-      view.addEventListener("pointerdown", (e) => {
-        pointers.set(e.pointerId, { x: e.clientX, y: e.clientY });
-        view.setPointerCapture?.(e.pointerId);
-        if (pointers.size === 2) {
-          const [a, b] = [...pointers.values()];
-          pinch = {
-            distance: Math.max(1, Math.hypot(a.x - b.x, a.y - b.y)),
-            zoom,
-            pan: { ...pan },
-            x: (a.x + b.x) / 2,
-            y: (a.y + b.y) / 2,
-          };
-          tooltip.hidden = true;
-        } else inspect(e);
-      });
-      view.addEventListener("pointermove", (e) => {
-        if (pointers.has(e.pointerId))
-          pointers.set(e.pointerId, { x: e.clientX, y: e.clientY });
-        if (pointers.size === 2 && pinch) {
-          const [a, b] = [...pointers.values()];
-          zoom = Math.max(
-            1,
-            Math.min(
-              5,
-              (pinch.zoom * Math.hypot(a.x - b.x, a.y - b.y)) / pinch.distance,
-            ),
-          );
-          const r = view.getBoundingClientRect();
-          pan = {
-            x: Math.max(
-              (-r.width * (zoom - 1)) / 2,
-              Math.min(
-                (r.width * (zoom - 1)) / 2,
-                pinch.pan.x + (a.x + b.x) / 2 - pinch.x,
-              ),
-            ),
-            y: Math.max(
-              (-r.height * (zoom - 1)) / 2,
-              Math.min(
-                (r.height * (zoom - 1)) / 2,
-                pinch.pan.y + (a.y + b.y) / 2 - pinch.y,
-              ),
-            ),
-          };
-          transform();
-        } else inspect(e);
-      });
-      for (const event of ["pointerup", "pointercancel"])
-        view.addEventListener(event, (e) => {
-          pointers.delete(e.pointerId);
-          pinch = null;
-          tooltip.hidden = true;
-        });
-      view.addEventListener("pointerleave", () => (tooltip.hidden = true));
-      function draw(ds, year) {
-        scale(1);
-        cells.replaceChildren();
-        const start = new Date(Date.UTC(year, 0, 1)),
-          end = new Date(Date.UTC(year + 1, 0, 1)),
-          offset = (start.getUTCDay() + 6) % 7,
-          total = (end - start) / 86400000,
-          columns = Math.ceil((total + offset) / 7),
-          width = columns * 14;
-        cells.setAttribute("viewBox", `0 0 ${width} 112`);
-        const map = new Map(ds.map((d) => [d.date, d.steps]));
-        for (let i = 0; i < total; i++) {
-          const day = new Date(start);
-          day.setUTCDate(day.getUTCDate() + i);
-          const date = day.toISOString().slice(0, 10),
-            steps = map.get(date),
-            level =
-              steps == null
-                ? 0
-                : steps === 0
-                  ? 1
-                  : steps < 5000
-                    ? 2
-                    : steps < 10000
-                      ? 3
-                      : steps < 20000
-                        ? 4
-                        : 5,
-            index = i + offset,
-            x = Math.floor(index / 7) * 14,
-            y = (index % 7) * 14 + 14,
-            label =
-              date +
-              " · " +
-              (steps == null ? "нет данных" : o.fmt(steps) + " шагов"),
-            r = document.createElementNS(ns, "rect");
-          r.setAttribute("x", x);
-          r.setAttribute("y", y);
-          r.setAttribute("width", 11);
-          r.setAttribute("height", 11);
-          r.setAttribute("rx", 2);
-          r.setAttribute("class", "heat-" + level);
-          r.dataset.date = date;
-          r.dataset.label = label;
-          const title = document.createElementNS(ns, "title");
-          title.textContent = label;
-          r.append(title);
-          cells.append(r);
-          if (day.getUTCDate() === 1) {
-            const text = document.createElementNS(ns, "text");
-            text.setAttribute("x", x);
-            text.setAttribute("y", 9);
-            text.textContent = new Intl.DateTimeFormat("ru-RU", {
-              month: "short",
-              timeZone: "UTC",
-            })
-              .format(day)
-              .replace(".", "");
-            cells.append(text);
+      const monthName = m => new Intl.DateTimeFormat("ru-RU", {month:"long", timeZone:"UTC"}).format(new Date(Date.UTC(year,m,1)));
+      const prev = B("‹", () => { month = (month + 11) % 12; draw(); });
+      const next = B("›", () => { month = (month + 1) % 12; draw(); });
+      const all = B("Весь год", () => { wholeYear = !wholeYear; draw(); });
+      prev.setAttribute("aria-label", "Предыдущий месяц");
+      next.setAttribute("aria-label", "Следующий месяц");
+      controls.append(prev, monthLabel, next, all);
+      heat.append(controls, view);
+      root.append(heat);
+      function draw() {
+        tooltip.hidden = true;
+        view.replaceChildren();
+        view.classList.toggle("show-year", wholeYear);
+        monthLabel.textContent = wholeYear ? String(year) : monthName(month);
+        prev.hidden = next.hidden = wholeYear;
+        all.setAttribute("aria-pressed", String(wholeYear));
+        all.textContent = wholeYear ? "По месяцам" : "Весь год";
+        const map = new Map(days.map(d => [d.date, d.steps]));
+        for (const m of wholeYear ? Array.from({length:12}, (_,i)=>i) : [month]) {
+          const section = E("section", "month-heat-section");
+          if (wholeYear) section.append(E("h3", "", monthName(m)));
+          const grid = E("div", "month-heat-grid");
+          for (const day of ["Пн","Вт","Ср","Чт","Пт","Сб","Вс"]) grid.append(E("span", "month-weekday", day));
+          const first = new Date(Date.UTC(year,m,1));
+          for (let i=0;i<(first.getUTCDay()+6)%7;i++) grid.append(E("span"));
+          const count = new Date(Date.UTC(year,m+1,0)).getUTCDate();
+          for (let n=1;n<=count;n++) {
+            const key = new Date(Date.UTC(year,m,n)).toISOString().slice(0,10);
+            const steps = map.get(key);
+            const level = steps == null ? 0 : steps === 0 ? 1 : steps < 5000 ? 2 : steps < 10000 ? 3 : steps < 20000 ? 4 : 5;
+            const label = key + " · " + (steps == null ? "нет данных" : o.fmt(steps) + " шагов");
+            const cell = E("span", "month-heat-cell heat-" + level, String(n));
+            cell.title = label;
+            cell.setAttribute("aria-label", label);
+            cell.addEventListener("pointerenter", () => showCell(cell));
+            cell.addEventListener("pointerdown", () => showCell(cell));
+            cell.addEventListener("pointerleave", () => { tooltip.hidden = true; });
+            grid.append(cell);
           }
+          section.append(grid);
+          view.append(section);
         }
       }
-      draw(result.days, result.year);
+      draw();
       years.addEventListener("change", async () => {
-        years.disabled = true;
+        const version = ++request;
         try {
-          const next = await o.api("profile?year=" + years.value);
-          if (heat.isConnected) draw(next.days, next.year);
-        } catch (e) {
-          o.error(e.message);
-        } finally {
-          years.disabled = false;
-        }
+          const data = await o.api("profile?year=" + years.value);
+          if (version !== request || !heat.isConnected) return;
+          year = data.year;
+          days = data.days;
+          draw();
+        } catch (e) { o.error(e.message); }
       });
     } catch (e) {
       o.error(e.message);

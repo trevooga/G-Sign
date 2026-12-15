@@ -2186,3 +2186,20 @@ button.dialog-close::after {
   50% { box-shadow: 0 0 24px #d5fa6670; }
 }
 @media (prefers-reduced-motion: reduce) { .fab { animation: none; } }
+
+.month-heat-controls { display: flex; align-items: center; gap: 8px; flex-wrap: wrap; margin: 14px 0; }
+.month-heat-controls strong { flex: 1; text-align: center; text-transform: capitalize; }
+.month-heat-controls button { padding: 7px 12px; }
+.month-heat-view { display: grid; gap: 18px; }
+.month-heat-view.show-year { grid-template-columns: repeat(auto-fit,minmax(min(150px,100%),1fr)); }
+.month-heat-section h3 { margin: 0 0 8px; text-transform: capitalize; font-size: 15px; }
+.month-heat-grid { display: grid; grid-template-columns: repeat(7,minmax(0,1fr)); gap: 4px; }
+.month-weekday { text-align: center; font-size: 11px; color: var(--muted); }
+.month-heat-cell { display: grid; place-items: center; aspect-ratio: 1; border-radius: 5px; font-size: clamp(10px,2.5vw,16px); color: #e7f1e8; }
+.month-heat-cell.heat-0 { background: #394044; }
+.month-heat-cell.heat-1 { background: #173d2b; }
+.month-heat-cell.heat-2 { background: #205a35; }
+.month-heat-cell.heat-3 { background: #278c44; }
+.month-heat-cell.heat-4 { background: #39bf59; color: #10251a; }
+.month-heat-cell.heat-5 { background: #79ef80; color: #10251a; }
+article:has(> .month-heat-controls) { position: relative; }
