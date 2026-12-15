@@ -28,7 +28,7 @@ func planRoutes(api *http.ServeMux, a *app.App) {
 		}
 		reply(w, 200, v)
 	})
-	api.HandleFunc("PUT /api/plans/{id}/completion", func(w http.ResponseWriter, r *http.Request) {
+	api.HandleFunc("PUT /api/plans/{id}/completion", planWrite(a, func(w http.ResponseWriter, r *http.Request) {
 		id, e := strconv.ParseInt(r.PathValue("id"), 10, 64)
 		if e != nil || id < 1 {
 			fail(w, 400, "Некорректный план")
@@ -64,7 +64,7 @@ func planRoutes(api *http.ServeMux, a *app.App) {
 		}
 		a.InvalidateForecast()
 		reply(w, 200, p)
-	})
+	}))
 	api.HandleFunc("DELETE /api/plans/{id}/garmin", func(w http.ResponseWriter, r *http.Request) {
 		id, e := strconv.ParseInt(r.PathValue("id"), 10, 64)
 		if e != nil || id < 1 {

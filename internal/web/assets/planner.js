@@ -1,6 +1,6 @@
 (function (scope) {
   "use strict";
-  const state = { draft: null, page: 0, showPast: false, selected: null };
+  const mainState = { draft: null, page: 0, showPast: false, selected: null };
   const clone = (x) => JSON.parse(JSON.stringify(x));
   const step = () => ({
     kind: "active",
@@ -81,6 +81,96 @@
     mixed: "Смешанный",
     im: "Комплекс",
   };
+  const sportSettings = {
+    running: {
+      duration: [
+        "time",
+        "distance",
+        "lap",
+        "calories",
+        "hr_below",
+        "hr_above",
+        "power_below",
+        "power_above",
+      ],
+      target: [
+        "open",
+        "pace",
+        "hr_zone",
+        "hr_bpm",
+        "hr_percent",
+        "cadence",
+        "power_watts",
+        "power_zone",
+        "power_percent",
+        "speed",
+      ],
+    },
+    cycling: {
+      duration: [
+        "time",
+        "distance",
+        "lap",
+        "calories",
+        "power_below",
+        "power_above",
+        "hr_below",
+        "hr_above",
+      ],
+      target: [
+        "open",
+        "power_watts",
+        "power_zone",
+        "power_percent",
+        "cadence",
+        "speed",
+        "hr_zone",
+        "hr_bpm",
+        "hr_percent",
+      ],
+    },
+    swimming: {
+      duration: ["distance", "time", "lap"],
+      target: ["open", "swim_stroke"],
+    },
+    training: {
+      duration: ["reps", "time", "lap", "calories", "hr_below", "hr_above"],
+      target: ["open", "hr_zone", "hr_bpm", "hr_percent"],
+    },
+    walking: {
+      duration: ["time", "distance", "lap", "calories", "hr_below", "hr_above"],
+      target: ["open", "speed", "hr_zone", "hr_bpm", "hr_percent", "cadence"],
+    },
+    generic: {
+      duration: Object.keys(criteria),
+      target: Object.keys(targets).filter((k) => k !== "swim_stroke"),
+    },
+  };
+  function sportChoices(values, keys, selected) {
+    const result = Object.fromEntries(keys.map((k) => [k, values[k]]));
+    // Existing plans stay editable when the sport changes; no silent data loss.
+    if (selected && !result[selected] && values[selected])
+      result[selected] = values[selected] + " · сохранено в плане";
+    return result;
+  }
+  function sportStep(sport, kind = "active") {
+    const s = { ...step(), kind };
+    if (sport === "training" && ["active", "interval"].includes(kind))
+      s.duration = { type: "reps", value: 10 };
+    else if (sport === "swimming" && !["rest", "recovery"].includes(kind))
+      s.duration = { type: "distance", value: 200 };
+    else if (["rest", "recovery"].includes(kind))
+      s.duration = { type: "time", value: 60 };
+    else if (["warmup", "cooldown"].includes(kind)) s.duration.value = 600;
+    return s;
+  }
+  function sportRepeat(sport) {
+    return {
+      ...repeat(),
+      repeat: { type: "count", value: sport === "training" ? 3 : 5 },
+      steps: [sportStep(sport), sportStep(sport, "rest")],
+    };
+  }
   const pace = (v) =>
     `${Math.floor(v / 60)}:${String(Math.round(v % 60)).padStart(2, "0")}`;
   function parsePace(s) {
@@ -122,6 +212,9 @@
     return total;
   }
   function mount(root, options) {
+    const state = options.editorOnly
+      ? { draft: options.draft, page: 0, showPast: false, selected: null }
+      : mainState;
     const E = (tag, cls, text) => {
       const e = document.createElement(tag);
       if (cls) e.className = cls;
@@ -131,7 +224,17 @@
     const btn = (text, fn, cls = "") => {
       const b = E("button", cls, text);
       b.type = "button";
-      b.addEventListener("click", fn);
+      if (text === "Закрыть") {
+        b.textContent = "×";
+        b.classList.add("dialog-close");
+        b.setAttribute("aria-label", "Закрыть");
+      }
+      b.addEventListener("click", (e) => {
+        const dialog = b.closest("dialog");
+        if (text === "Закрыть" && dialog)
+          GSignMotion.close(dialog, () => fn(e));
+        else fn(e);
+      });
       return b;
     };
     const field = (parent, label, input) => {
@@ -190,19 +293,9 @@
       };
     }
     function drawEditor() {
-      editor.querySelectorAll(".forecast-card").forEach(n=>n.dispose?.());
- editor.replaceChildren();
+      editor.querySelectorAll(".forecast-card").forEach((n) => n.dispose?.());
+      editor.replaceChildren();
       if (!state.draft) {
-        editor.append(
-          btn(
-            "＋ Создать тренировку",
-            () => {
-              state.draft = newPlan();
-              drawEditor();
-            },
-            "primary",
-          ),
-        );
         return;
       }
       const draft = state.draft,
@@ -213,11 +306,21 @@
         btn("Закрыть", () => {
           if (window.confirm("Закрыть редактор без сохранения?")) {
             state.draft = null;
+            if (options.onCancel) options.onCancel();
             drawEditor();
           }
         }),
       );
+      if (options.editorOnly) header.querySelector(".dialog-close")?.remove();
       form.append(header);
+      if (draft.kind === "race")
+        form.append(
+          E(
+            "p",
+            "race-banner",
+            "🏅 Соревнование · спорт, дистанция и цель задаются ниже. В Garmin отправится структурированный план.",
+          ),
+        );
       const top = E("div", "form-grid");
       const title = field(
         top,
@@ -241,6 +344,8 @@
         "Вид спорта",
         select(draft.workout.sport, sports, (v) => {
           draft.workout.sport = v;
+          if (v === "swimming" && !draft.workout.pool_length)
+            draft.workout.pool_length = 25;
           drawEditor();
         }),
       );
@@ -316,20 +421,57 @@
           drawEditor();
         }),
       );
-      form.append(templates);
-      let estimateView=null;
-      const routeRoot=E("div"), boxes=new Map();
+      if (draft.workout.sport === "running") form.append(templates);
+      let estimateView = null;
+      const routeRoot = E("div"),
+        boxes = new Map();
       form.append(routeRoot);
-      const quick=E("div","phase-quick-add");
-      for(const kind of ["warmup","active","recovery","cooldown"]){const b=btn("＋ "+kinds[kind],()=>{const s={...step(),kind};if(kind==="warmup"||kind==="cooldown")s.duration.value=600;draft.workout.steps.push(s);state.selected=s;drawSteps();boxes.get(s)?.scrollIntoView({block:"nearest",behavior:"smooth"});});b.dataset.kind=kind;quick.append(b);}
-      quick.append(btn("↻ Повторить группу",()=>{const s=repeat();draft.workout.steps.push(s);state.selected=s;drawSteps();}));form.append(quick);
+      const quick = E("div", "phase-quick-add");
+      for (const kind of ["warmup", "active", "recovery", "cooldown"]) {
+        const b = btn("＋ " + kinds[kind], () => {
+          const s = sportStep(draft.workout.sport, kind);
+          draft.workout.steps.push(s);
+          state.selected = s;
+          drawSteps();
+          boxes
+            .get(s)
+            ?.scrollIntoView({ block: "nearest", behavior: "smooth" });
+        });
+        b.dataset.kind = kind;
+        quick.append(b);
+      }
+      quick.append(
+        btn("↻ Повторить группу", () => {
+          const s = sportRepeat(draft.workout.sport);
+          draft.workout.steps.push(s);
+          state.selected = s;
+          drawSteps();
+        }),
+      );
+      form.append(quick);
       const stepRoot = E("div", "steps-list"),
         summary = E("p", "note");
       form.append(stepRoot, summary);
       function summaryUpdate() {
         const seconds = estimate(draft.workout.steps);
         summary.textContent = `Этапов: ${count(draft.workout.steps)} / 100${seconds == null ? " · длительность зависит от расстояния или условий" : ` · по времени ${Math.round(seconds / 60)} мин`}`;
-        routeRoot.replaceChildren(GSignRoute.create(draft.workout,{durationText,targetText,selected:state.selected,onSelect:s=>{state.selected=s;const selected=boxes.get(s);for(const box of boxes.values())box.open=box===selected||box.contains(selected);selected?.scrollIntoView({block:"nearest",behavior:"smooth"});}}));
+        routeRoot.replaceChildren(
+          GSignRoute.create(draft.workout, {
+            durationText,
+            targetText,
+            selected: state.selected,
+            onSelect: (s) => {
+              state.selected = s;
+              const selected = boxes.get(s);
+              for (const box of boxes.values())
+                box.open = box === selected || box.contains(selected);
+              selected?.scrollIntoView({
+                block: "nearest",
+                behavior: "smooth",
+              });
+            },
+          }),
+        );
         estimateView?.refresh(clone(draft));
       }
       function criterionFields(parent, c, isRepeat) {
@@ -344,7 +486,23 @@
               power_below: "Повторять до снижения мощности",
               power_above: "Повторять до повышения мощности",
             }
-          : criteria;
+          : sportChoices(
+              criteria,
+              sportSettings[draft.workout.sport].duration,
+              c.type,
+            );
+        if (isRepeat) {
+          for (const key of Object.keys(choices)) {
+            if (
+              key !== "count" &&
+              !sportSettings[draft.workout.sport].duration.includes(key) &&
+              key !== c.type
+            )
+              delete choices[key];
+          }
+          if (draft.workout.sport === "training")
+            choices.count = "Количество подходов";
+        }
         field(
           parent,
           isRepeat ? "Условие блока" : "Когда закончить этап?",
@@ -388,8 +546,11 @@
       function targetFields(parent, s) {
         const t = s.target || { type: "open" };
         s.target = t;
-        let choices = { ...targets };
-        if (draft.workout.sport !== "swimming") delete choices.swim_stroke;
+        const choices = sportChoices(
+          targets,
+          sportSettings[draft.workout.sport].target,
+          t.type,
+        );
         field(
           parent,
           "Что удерживать?",
@@ -476,9 +637,12 @@
         }
       }
       function drawSteps() {
-        stepRoot.replaceChildren();boxes.clear();
-        const contains=(ss,s)=>ss.some(x=>x===s||(x.steps&&contains(x.steps,s)));
-        if(!contains(draft.workout.steps,state.selected))state.selected=draft.workout.steps[0]||null;
+        stepRoot.replaceChildren();
+        boxes.clear();
+        const contains = (ss, s) =>
+          ss.some((x) => x === s || (x.steps && contains(x.steps, s)));
+        if (!contains(draft.workout.steps, state.selected))
+          state.selected = draft.workout.steps[0] || null;
         renderArray(draft.workout.steps, stepRoot, 0);
         summaryUpdate();
       }
@@ -486,18 +650,34 @@
         steps.forEach((s, index) => {
           const box = E("details", "workout-step"),
             head = E("summary", "step-heading");
-          boxes.set(s,box);box.dataset.kind=s.kind;box.open=state.selected===s;
-          box.addEventListener("toggle",()=>{if(box.open&&state.selected!==s){state.selected=s;summaryUpdate();}});
+          boxes.set(s, box);
+          box.dataset.kind = s.kind;
+          box.open = state.selected === s;
+          box.addEventListener("toggle", () => {
+            if (box.open && state.selected !== s) {
+              state.selected = s;
+              summaryUpdate();
+            }
+          });
           head.append(
             E(
               "strong",
               "",
               s.kind === "repeat"
-                ? "↻ Блок повторений"
+                ? draft.workout.sport === "training"
+                  ? "↻ Подходы"
+                  : "↻ Блок повторений"
                 : `${index + 1}. ${kinds[s.kind] || "Шаг"}`,
             ),
           );
-          const hint=E("small","muted",s.kind==="repeat"?"↻ "+durationText(s.repeat):durationText(s.duration)+" · "+targetText(s.target));head.append(hint);
+          const hint = E(
+            "small",
+            "muted",
+            s.kind === "repeat"
+              ? "↻ " + durationText(s.repeat)
+              : durationText(s.duration) + " · " + targetText(s.target),
+          );
+          head.append(hint);
           const actions = E("div", "step-actions");
           const move = (offset) => {
             [steps[index], steps[index + offset]] = [
@@ -557,7 +737,7 @@
           );
           const name = field(
             fields,
-            "Название шага",
+            draft.workout.sport === "training" ? "Упражнение" : "Название шага",
             text(s.name, (v) => (s.name = v)),
           );
           name.maxLength = 80;
@@ -565,6 +745,39 @@
           else {
             criterionFields(fields, s.duration, false);
             targetFields(fields, s);
+          }
+          if (s.kind !== "repeat") {
+            const strength =
+              draft.workout.sport === "training" || s.weight_kg || s.tempo;
+            const addNumber = (label, key, min, max, increment) => {
+              const input = field(
+                fields,
+                label,
+                text(
+                  s[key] || "",
+                  (v) => {
+                    s[key] = v;
+                  },
+                  "number",
+                ),
+              );
+              input.min = min;
+              input.max = max;
+              input.step = increment;
+            };
+            if (strength) {
+              addNumber("Вес, кг · необязательно", "weight_kg", 0, 1000, 0.5);
+              const tempo = field(
+                fields,
+                "Темп повторения · необязательно",
+                text(s.tempo || "", (v) => {
+                  s.tempo = v;
+                }),
+              );
+              tempo.placeholder = "Например, 3–1–1";
+              tempo.maxLength = 40;
+            }
+            addNumber("Усилие, RPE 1–10 · необязательно", "effort", 1, 10, 1);
           }
           box.append(fields);
           const note = E("textarea");
@@ -599,29 +812,41 @@
               );
             box.append(children);
           }
-          if(state.selected&&boxes.get(state.selected)&&box.contains(boxes.get(state.selected)))box.open=true;
- parent.append(box);
+          if (
+            state.selected &&
+            boxes.get(state.selected) &&
+            box.contains(boxes.get(state.selected))
+          )
+            box.open = true;
+          parent.append(box);
         });
         const actions = E("div", "form-actions");
         actions.append(
           btn("＋ Шаг", () => {
-            steps.push(step());
+            steps.push(sportStep(draft.workout.sport));
             drawSteps();
           }),
         );
         if (depth < 4)
           actions.append(
             btn("＋ Повторение", () => {
-              steps.push(repeat());
+              steps.push(sportRepeat(draft.workout.sport));
               drawSteps();
             }),
           );
         parent.append(actions);
       }
       drawSteps();
-      estimateView=GSignForecast.mount(form,{api:options.api,today:options.today,timezone:options.timezone});
-      estimateView.refresh(clone(draft));
-      form.addEventListener("input",()=>summaryUpdate());form.addEventListener("change",()=>summaryUpdate());
+      if (!options.editorOnly && draft.workout.sport !== "training") {
+        estimateView = GSignForecast.mount(form, {
+          api: options.api,
+          today: options.today,
+          timezone: options.timezone,
+        });
+        estimateView.refresh(clone(draft));
+      }
+      form.addEventListener("input", () => summaryUpdate());
+      form.addEventListener("change", () => summaryUpdate());
       const notes = E("textarea");
       notes.value = draft.notes || "";
       notes.maxLength = 2000;
@@ -654,6 +879,11 @@
             p.minutes =
               seconds == null ? 0 : Math.min(1440, Math.ceil(seconds / 60));
           }
+          if (options.onSave) {
+            await options.onSave(p);
+            state.draft = null;
+            return;
+          }
           await options.api(
             "plans" + (p.id ? "/" + p.id : ""),
             p.id ? "PUT" : "POST",
@@ -669,13 +899,57 @@
       });
       editor.append(form);
     }
-    async function completePlan(p){
-      const activities=await options.api("activities?days=90"),dialog=E("dialog","completion-dialog");
-      dialog.append(E("h2","","План выполнен"),E("p","note","Свяжите план с записью Garmin: её фактическое время поможет оценивать будущие похожие тренировки."));
-      const list=E("select");list.setAttribute("aria-label","Выполненная активность Garmin");const empty=E("option","","Без связи с записью");empty.value="";list.append(empty);
-      for(const a of activities.filter(a=>a.date<=options.today)){const option=E("option","",`${a.date} · ${a.name||a.type} · ${Math.round(a.seconds/60)} мин`);option.value=a.id;list.append(option);}dialog.append(list);
-      const save=btn("Сохранить выполнение",async()=>{save.disabled=true;try{await options.api("plans/"+p.id+"/completion","PUT",{completed:true,activity_id:list.value});dialog.close();dialog.remove();await options.onChange();}catch(e){options.onError(e.message);save.disabled=false;}});
-      dialog.append(save,btn("Отмена",()=>{dialog.close();dialog.remove();}));dialog.addEventListener("close",()=>dialog.remove(),{once:true});document.body.append(dialog);dialog.showModal();
+    async function completePlan(p) {
+      const activities = await options.api("activities?days=90"),
+        dialog = E("dialog", "completion-dialog");
+      dialog.append(
+        E("h2", "", "План выполнен"),
+        E(
+          "p",
+          "note",
+          "Свяжите план с записью Garmin: её фактическое время поможет оценивать будущие похожие тренировки.",
+        ),
+      );
+      const list = E("select");
+      list.setAttribute("aria-label", "Выполненная активность Garmin");
+      const empty = E("option", "", "Без связи с записью");
+      empty.value = "";
+      list.append(empty);
+      for (const a of activities.filter((a) => a.date <= options.today)) {
+        const option = E(
+          "option",
+          "",
+          `${a.date} · ${a.name || a.type} · ${Math.round(a.seconds / 60)} мин`,
+        );
+        option.value = a.id;
+        list.append(option);
+      }
+      dialog.append(list);
+      const save = btn("Сохранить выполнение", async () => {
+        save.disabled = true;
+        try {
+          await options.api("plans/" + p.id + "/completion", "PUT", {
+            completed: true,
+            activity_id: list.value,
+          });
+          dialog.close();
+          dialog.remove();
+          await options.onChange();
+        } catch (e) {
+          options.onError(e.message);
+          save.disabled = false;
+        }
+      });
+      dialog.append(
+        save,
+        btn("Отмена", () => {
+          dialog.close();
+          dialog.remove();
+        }),
+      );
+      dialog.addEventListener("close", () => dialog.remove(), { once: true });
+      document.body.append(dialog);
+      dialog.showModal();
     }
     function describeSteps(parent, steps) {
       for (const s of steps || []) {
@@ -699,172 +973,316 @@
         parent.append(node);
       }
     }
-    function drawList() {
-      list.replaceChildren();
-      const head = E("div", "section-title");
-      head.append(E("h2", "", "Календарь тренировок"));
-      const toggle = E("label", "check"),
-        check = E("input");
-      check.type = "checkbox";
-      check.checked = state.showPast;
-      check.addEventListener("change", () => {
-        state.showPast = check.checked;
-        state.page = 0;
-        drawList();
-      });
-      toggle.append(check, document.createTextNode("Показывать прошлые и выполненные"));
-      list.append(head, toggle);
-      const plans = (options.plans || [])
-        .filter((p) => state.showPast || (!p.completed && p.date >= options.today))
-        .sort(
-          (a, b) =>
-            (a.date + (a.time || "")).localeCompare(b.date + (b.time || "")) ||
-            a.id - b.id,
-        );
-      state.page = Math.max(
-        0,
-        Math.min(state.page, Math.ceil(plans.length / 10) - 1),
+    function renderPlan(p) {
+      const item = E("details", "plan-item"),
+        summary = E("summary");
+      summary.append(
+        E("strong", "", p.title),
+        E(
+          "span",
+          "muted",
+          `${p.date}${p.time ? " · " + p.time : ""} · ${p.workout ? sports[p.workout.sport] || p.workout.sport : p.minutes + " мин"}`,
+        ),
       );
-      if (!plans.length)
-        list.append(
-          E(
-            "p",
-            "empty",
-            "Предстоящих тренировок пока нет. Создайте план с шагами и целями.",
-          ),
-        );
-      for (const p of plans.slice(state.page * 10, state.page * 10 + 10)) {
-        const item = E("details", "plan-item"),
-          summary = E("summary");
+      summary.prepend(GSignSocial.badge(p.workout?.sport, p.kind));
+      if (p.coach_id)
         summary.append(
-          E("strong", "", p.title),
           E(
             "span",
-            "muted",
-            `${p.date}${p.time ? " · " + p.time : ""} · ${p.workout ? sports[p.workout.sport] || p.workout.sport : p.minutes + " мин"}`,
+            "coach-marker",
+            "Тренер · " + (options.coaches?.[p.coach_id] || p.coach_id),
           ),
         );
-        item.append(summary);
-        if(p.completed)summary.append(E("span","completed-label","✓ Выполнена"));
-        if(p.workout)item.append(GSignRoute.create(p.workout,{durationText,targetText}));
-        const prediction=E("div");item.append(prediction);let forecastView=null;
-        item.addEventListener("toggle",()=>{if(item.open&&!p.completed&&p.date>=options.today){if(!forecastView)forecastView=GSignForecast.mount(prediction,{api:options.api,today:options.today,timezone:options.timezone});forecastView.refresh(p);}});
-        if (p.notes) item.append(E("p", "note", p.notes));
-        const actions = E("div", "form-actions");
+      if (p.kind === "race") item.classList.add("race-item");
+      item.append(summary);
+      if (p.completed)
+        summary.append(E("span", "completed-label", "✓ Выполнена"));
+      if (p.workout)
+        item.append(GSignRoute.create(p.workout, { durationText, targetText }));
+      const prediction = E("div");
+      item.append(prediction);
+      let forecastView = null;
+      item.addEventListener("toggle", () => {
+        if (item.open && p.workout?.sport !== "training" && !p.completed && p.date >= options.today) {
+          if (!forecastView)
+            forecastView = GSignForecast.mount(prediction, {
+              api: options.api,
+              today: options.today,
+              timezone: options.timezone,
+            });
+          forecastView.refresh(p);
+        }
+      });
+      if (p.notes) item.append(E("p", "note", p.notes));
+      const actions = E("div", "form-actions");
+      actions.append(
+        btn("Редактировать", () => {
+          state.draft = clone(p);
+          if (!state.draft.workout)
+            state.draft.workout = {
+              sport: "running",
+              steps: [
+                {
+                  ...step(),
+                  duration: { type: "time", value: p.minutes * 60 },
+                },
+              ],
+            };
+          drawEditor();
+          editor.scrollIntoView({ block: "start" });
+        }),
+        btn("Дублировать", () => {
+          state.draft = clone(p);
+          delete state.draft.id;
+          delete state.draft.completed;
+          delete state.draft.completed_activity_id;
+          state.draft.date = options.today;
+          state.draft.title = p.title + " — копия";
+          if (!state.draft.workout)
+            state.draft.workout = {
+              sport: "running",
+              steps: [
+                {
+                  ...step(),
+                  duration: { type: "time", value: p.minutes * 60 },
+                },
+              ],
+            };
+          drawEditor();
+          editor.scrollIntoView({ block: "start" });
+        }),
+      );
+      const addRemoteDelete = () => {
+        if (actions.querySelector("[data-delete-garmin]")) return;
+        const remove = btn(
+          "Удалить из Garmin",
+          async () => {
+            if (
+              !window.confirm(
+                "Удалить этот план из библиотеки и календаря Garmin? Локальный план останется. Копия на часах может потребовать ручного удаления.",
+              )
+            )
+              return;
+            try {
+              await options.api("plans/" + p.id + "/garmin", "DELETE");
+              await options.onChange();
+            } catch (e) {
+              options.onError(e.message);
+            }
+          },
+          "danger",
+        );
+        remove.dataset.deleteGarmin = "1";
+        actions.append(remove);
+      };
+
+      if (p.workout) {
+        if (options.delivery?.connected)
+          GSignConnect.delivery(item, p, {
+            ...options,
+            onPublished: () => {
+              options.published[p.id] = true;
+              addRemoteDelete();
+            },
+          });
         actions.append(
-          btn("Редактировать", () => {
-            state.draft = clone(p);
-            if (!state.draft.workout)
-              state.draft.workout = {
-                sport: "running",
-                steps: [
-                  {
-                    ...step(),
-                    duration: { type: "time", value: p.minutes * 60 },
-                  },
-                ],
-              };
-            drawEditor();
-            editor.scrollIntoView({ block: "start" });
-          }),
-          btn("Дублировать", () => {
-            state.draft = clone(p);
-            delete state.draft.id;delete state.draft.completed;delete state.draft.completed_activity_id;
-            state.draft.date = options.today;
-            state.draft.title = p.title + " — копия";
-            if (!state.draft.workout)
-              state.draft.workout = {
-                sport: "running",
-                steps: [
-                  {
-                    ...step(),
-                    duration: { type: "time", value: p.minutes * 60 },
-                  },
-                ],
-              };
-            drawEditor();
-            editor.scrollIntoView({ block: "start" });
+          btn("Скачать FIT", async () => {
+            try {
+              await options.onExport(p);
+            } catch (e) {
+              options.onError(e.message);
+            }
           }),
         );
-        const addRemoteDelete=()=>{if(actions.querySelector("[data-delete-garmin]"))return;const remove=btn("Удалить из Garmin",async()=>{
-          if(!window.confirm("Удалить этот план из библиотеки и календаря Garmin? Локальный план останется. Копия на часах может потребовать ручного удаления."))return;
-          try{await options.api("plans/"+p.id+"/garmin","DELETE");await options.onChange();}catch(e){options.onError(e.message);}
-        },"danger");remove.dataset.deleteGarmin="1";actions.append(remove);};
-
-        if (p.workout) {
-          if (options.delivery?.connected) GSignConnect.delivery(item,p,{...options,onPublished:()=>{options.published[p.id]=true;addRemoteDelete();}});
+        if (options.onSendFile)
           actions.append(
-            btn("Скачать FIT", async () => {
+            btn("FIT в Telegram", async () => {
               try {
-                await options.onExport(p);
+                await options.onSendFile(p);
               } catch (e) {
                 options.onError(e.message);
               }
             }),
           );
-          if (options.onSendFile)
-            actions.append(
-              btn("FIT в Telegram", async () => {
-                try {
-                  await options.onSendFile(p);
-                } catch (e) {
-                  options.onError(e.message);
-                }
-              }),
-            );
-        }
-        if(options.delivery?.connected&&options.published?.[p.id])addRemoteDelete();
-        actions.append(btn(p.completed?"Вернуть в планы":"Отметить выполненной",async()=>{
-          try{if(p.completed){await options.api("plans/"+p.id+"/completion","PUT",{completed:false,activity_id:""});await options.onChange();return;}await completePlan(p);}catch(e){options.onError(e.message);}
-        }));
-        actions.append(
-          btn(
-            "Удалить план G-Sign",
-            async () => {
-              if (!window.confirm(options.published?.[p.id]?"Удалить только план G-Sign? Его публикация останется в Garmin. Удаление Garmin доступно в разделе «Публикации Garmin».":"Удалить этот план из G-Sign?"))
-                return;
-              try {
-                await options.api("plans/" + p.id, "DELETE");
-                await options.onChange();
-              } catch (e) {
-                options.onError(e.message);
-              }
-            },
-            "danger",
-          ),
-        );
-        item.append(actions);
-        list.append(item);
       }
-      if (plans.length > 10) {
-        const pager = E("div", "pager"),
-          prev = btn("← Назад", () => {
-            state.page--;
-            drawList();
+      if (options.delivery?.connected && options.published?.[p.id])
+        addRemoteDelete();
+      actions.append(
+        btn(
+          p.completed ? "Вернуть в планы" : "Отметить выполненной",
+          async () => {
+            try {
+              if (p.completed) {
+                await options.api("plans/" + p.id + "/completion", "PUT", {
+                  completed: false,
+                  activity_id: "",
+                });
+                await options.onChange();
+                return;
+              }
+              await completePlan(p);
+            } catch (e) {
+              options.onError(e.message);
+            }
+          },
+        ),
+      );
+      actions.append(
+        btn(
+          "Удалить план G-Sign",
+          async () => {
+            if (
+              !window.confirm(
+                options.published?.[p.id]
+                  ? "Удалить только план G-Sign? Его публикация останется в Garmin. Удаление Garmin доступно в разделе «Публикации Garmin»."
+                  : "Удалить этот план из G-Sign?",
+              )
+            )
+              return;
+            try {
+              await options.api("plans/" + p.id, "DELETE");
+              await options.onChange();
+            } catch (e) {
+              options.onError(e.message);
+            }
+          },
+          "danger",
+        ),
+      );
+      if (p.completed_activity_id && options.onActivity)
+        actions.append(
+          btn("Статистика выполненной тренировки", async () => {
+            try {
+              const a = await options.api(
+                "activities/" + encodeURIComponent(p.completed_activity_id),
+              );
+              options.onActivity(a);
+            } catch (e) {
+              options.onError(e.message);
+            }
           }),
-          next = btn("Вперёд →", () => {
-            state.page++;
-            drawList();
-          });
-        prev.disabled = state.page === 0;
-        next.disabled = (state.page + 1) * 10 >= plans.length;
-        pager.append(
-          prev,
-          E("span", "", `${state.page + 1} / ${Math.ceil(plans.length / 10)}`),
-          next,
         );
-        list.append(pager);
+      item.append(actions);
+      return item;
+    }
+    function drawList() {
+      list.replaceChildren();
+      const plans = [...(options.plans || [])].sort(
+        (a, b) =>
+          (a.date + (a.time || "")).localeCompare(b.date + (b.time || "")) ||
+          a.id - b.id,
+      );
+      state.pages = state.pages || {};
+      function group(parent, title, items, key, empty) {
+        parent.append(E("h2", key === "races" ? "race-heading" : "", title));
+        if (!items.length) {
+          parent.append(E("p", "empty", empty));
+          return;
+        }
+        const page = Math.min(
+          state.pages[key] || 0,
+          Math.ceil(items.length / 10) - 1,
+        );
+        state.pages[key] = page;
+        for (const p of items.slice(page * 10, page * 10 + 10))
+          parent.append(renderPlan(p));
+        if (items.length > 10) {
+          const pager = E("div", "pager"),
+            prev = btn("← Назад", () => {
+              state.pages[key]--;
+              drawList();
+            }),
+            next = btn("Вперёд →", () => {
+              state.pages[key]++;
+              drawList();
+            });
+          prev.disabled = page === 0;
+          next.disabled = (page + 1) * 10 >= items.length;
+          pager.append(
+            prev,
+            E("span", "", `${page + 1} / ${Math.ceil(items.length / 10)}`),
+            next,
+          );
+          parent.append(pager);
+        }
+      }
+      group(
+        list,
+        "Предстоящие тренировки",
+        plans.filter(
+          (p) => p.kind !== "race" && !p.completed && p.date >= options.today,
+        ),
+        "future",
+        "Предстоящих тренировок пока нет. Добавьте план через +.",
+      );
+      group(
+        list,
+        "🏅 Соревнования",
+        plans.filter((p) => p.kind === "race"),
+        "races",
+        "Пока нет соревнований. Добавьте старт через +.",
+      );
+      if (options.historyRoot) {
+        options.historyRoot.querySelector(".planned-history")?.remove();
+        const archive = E("details", "planned-history section-gap");
+        archive.open = !!state.showPast;
+        archive.append(E("summary", "", "Прошедшие и выполненные планы"));
+        archive.addEventListener(
+          "toggle",
+          () => (state.showPast = archive.open),
+        );
+        const body = E("div");
+        archive.append(body);
+        group(
+          body,
+          "История планов",
+          plans.filter(
+            (p) => p.kind !== "race" && (p.completed || p.date < options.today),
+          ),
+          "past",
+          "Прошедших планов пока нет.",
+        );
+        options.historyRoot.append(archive);
       }
       list.append(
         E(
           "p",
           "note",
-          options.delivery?.connected ? "Garmin Connect подключён. Откройте план и нажмите «Выбрать часы». Удаление плана здесь не удаляет опубликованную тренировку из Garmin." : "Для отправки на часы подключите аккаунт Garmin Connect в Настройках → Отправка тренировок. Personal API Key используется для чтения показателей.",
+          options.delivery?.connected
+            ? "Откройте план и нажмите «Выбрать часы», чтобы отправить его в Garmin. Удаление плана G-Sign не удаляет публикацию из Garmin."
+            : "Для отправки на часы подключите Garmin Connect в настройках. Personal API Key используется для чтения показателей.",
         ),
       );
     }
     drawEditor();
-    drawList();
+    if (!options.editorOnly) {
+      drawList();
+      GSignSocial.fab(root, [
+        ...Object.entries(sports).map(([key, label]) => [
+          label,
+          () => start(key, "workout"),
+        ]),
+        ["🏅 Соревнование", () => start("running", "race")],
+      ]);
+    }
+    function start(sport, kind) {
+      state.draft = newPlan();
+      state.draft.workout.sport = sport;
+      if (sport === "swimming") state.draft.workout.pool_length = 25;
+      if (sport !== "running")
+        state.draft.workout.steps = [
+          sportStep(sport, "warmup"),
+          sportRepeat(sport),
+          sportStep(sport, "cooldown"),
+        ];
+      state.draft.kind = kind;
+      if (kind === "race")
+        state.draft.workout.steps = [
+          { ...step(), duration: { type: "distance", value: 10000 } },
+        ];
+      drawEditor();
+      editor.scrollIntoView({ block: "start", behavior: "smooth" });
+    }
   }
-  scope.GSignPlanner = { mount, isEditing: () => !!state.draft };
+  scope.GSignPlanner = { mount, isEditing: () => !!mainState.draft };
 })(window);

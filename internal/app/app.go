@@ -8,6 +8,7 @@ import (
 	"g-sign/internal/forecast"
 	"g-sign/internal/garmin"
 	"g-sign/internal/model"
+	"g-sign/internal/provider"
 	"g-sign/internal/security"
 	"g-sign/internal/store"
 	"log/slog"
@@ -28,6 +29,8 @@ type Status struct {
 	Error     string `json:"error"`
 }
 type App struct {
+	Hub                 *Hub
+	Reader              provider.Reader
 	forecastMu          sync.Mutex
 	forecastCache       *forecast.History
 	forecastUntil       time.Time
@@ -226,6 +229,15 @@ func (a *App) sync(ctx context.Context) error {
 	start := today.AddDate(0, 0, -2)
 	if len(done) == 0 {
 		start = today.AddDate(0, 0, -89)
+		history, e := a.Store.Get("history_start")
+		if e != nil {
+			return e
+		}
+		if len(history) > 0 {
+			if first, err := time.ParseInLocation(time.DateOnly, string(history), loc); err == nil && first.Before(start) {
+				start = first
+			}
+		}
 		next, e := a.Store.Get("backfill_next")
 		if e != nil {
 			return e
@@ -255,7 +267,7 @@ func (a *App) sync(ctx context.Context) error {
 				a.progress = progress
 			}
 		}
-		days, activities, e := a.Garmin.Fetch(ctx, string(plain), from, to)
+		days, activities, e := a.reader().Fetch(ctx, string(plain), from, to)
 		if e != nil {
 			var status garmin.StatusError
 			if errors.As(e, &status) && status.Code == 429 && !status.RetryAt.IsZero() {
@@ -391,5 +403,24 @@ func (a *App) Snapshot(days int) (map[string]any, error) {
 	if e != nil {
 		return nil, e
 	}
-	return map[string]any{"published_plans": published, "days": ds, "activities": as, "plans": plans, "summary": model.Aggregate(ds, as, days), "settings": st, "status": status, "today": today, "today_date": todayDate, "last_sleep": lastSleep, "upcoming_plans": upcoming, "watch_delivery": a.ConnectStatus()}, nil
+	coachLabels := map[string]string{}
+	registry := a.Store
+	if a.Hub != nil {
+		registry = a.Hub.Root.Store
+	}
+	for _, p := range plans {
+		if p.CoachID != "" {
+			coach, e := registry.ProfileByPublic(p.CoachID)
+			if e == nil {
+				label := coach.Name
+				if coach.Username != "" {
+					label = "@" + coach.Username
+				}
+				if label != "" {
+					coachLabels[p.CoachID] = label
+				}
+			}
+		}
+	}
+	return map[string]any{"coaches": coachLabels, "published_plans": published, "days": ds, "activities": as, "plans": plans, "summary": model.Aggregate(ds, as, days), "settings": st, "status": status, "today": today, "today_date": todayDate, "last_sleep": lastSleep, "upcoming_plans": upcoming, "watch_delivery": a.ConnectStatus()}, nil
 }

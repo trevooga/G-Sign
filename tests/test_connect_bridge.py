@@ -82,6 +82,13 @@ class BridgeTests(unittest.TestCase):
         result = self.run_action('queue', device_id='777', workout_id=99)
         self.assertEqual(result['error'], 'device')
         self.assertEqual(self.api.calls, [])
+    def test_sleep_returns_only_sleep_data_and_refreshed_session(self):
+        self.api.get_sleep_data = lambda date: {'dailySleepDTO': {'sleepTimeSeconds': 12345}, 'sleepLevels': [{'activityLevel': 0.0}], 'unrelatedSecret': 'hidden'}
+        result = self.run_action('sleep', date='2026-12-15')
+        self.assertEqual(result['sleep']['dailySleepDTO']['sleepTimeSeconds'], 12345)
+        self.assertNotIn('unrelatedSecret', result['sleep'])
+        self.assertIn('tokens', result)
+
     def test_errors_do_not_expose_exception_secrets(self):
         def fail():
             raise RuntimeError('private-token must never escape')

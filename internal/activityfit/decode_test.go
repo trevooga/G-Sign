@@ -80,3 +80,49 @@ func TestMalformedAndEmptyArchives(t *testing.T) {
 		t.Fatal("archive without FIT accepted")
 	}
 }
+
+func TestGPSAndSessionMetricsPreserveUnitsAndMissingValues(t *testing.T) {
+	start := time.Date(2026, 12, 15, 8, 0, 0, 0, time.UTC)
+	session := mesgdef.NewSession(nil)
+	session.StartTime = start
+	session.Timestamp = start.Add(time.Hour)
+	session.AvgHeartRate = 140
+	session.TotalTimerTime = 3600000
+	session.TotalDistance = 1000000
+	session.AvgVerticalOscillation = 85
+	valid := mesgdef.NewRecord(nil)
+	valid.Timestamp = start
+	lat, lon := 55.75, 37.61
+	valid.PositionLat = int32(lat / 180 * 2147483648)
+	valid.PositionLong = int32(lon / 180 * 2147483648)
+	missing := mesgdef.NewRecord(nil)
+	missing.Timestamp = start.Add(time.Hour)
+	file := mesgdef.NewFileId(nil)
+	file.Type = typedef.FileActivity
+	file.TimeCreated = start
+	fit := proto.FIT{Messages: []proto.Message{file.ToMesg(nil), session.ToMesg(nil), valid.ToMesg(nil), missing.ToMesg(nil)}}
+	var raw bytes.Buffer
+	if e := encoder.New(&raw).Encode(&fit); e != nil {
+		t.Fatal(e)
+	}
+	d, e := Decode(context.Background(), raw.Bytes(), "Run")
+	if e != nil {
+		t.Fatal(e)
+	}
+	if len(d.Route) != 1 || math.Abs(d.Route[0].Latitude-55.75) > 0.00001 || math.Abs(d.Route[0].Longitude-37.61) > 0.00001 || d.Route[0].Time != 0 {
+		t.Fatalf("invalid route: %+v", d.Route)
+	}
+	values := map[string]float64{}
+	for _, m := range d.Metrics {
+		if math.IsNaN(m.Value) || math.IsInf(m.Value, 0) {
+			t.Fatal("invalid summary metric")
+		}
+		values[m.Name] = m.Value
+	}
+	if values["Средняя ЧСС"] != 140 || values["Дистанция"] != 10 || values["Среднее вертикальное колебание"] != 8.5 {
+		t.Fatal("session scaling lost", values)
+	}
+	if _, ok := values["Средняя мощность"]; ok {
+		t.Fatal("missing power became a summary value")
+	}
+}

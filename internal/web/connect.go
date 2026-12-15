@@ -5,9 +5,23 @@ import (
 	"net/http"
 	"strconv"
 	"strings"
+	"time"
 )
 
 func connectRoutes(api *http.ServeMux, a *app.App) {
+	api.HandleFunc("GET /api/sleep/{date}/stages", func(w http.ResponseWriter, r *http.Request) {
+		date := r.PathValue("date")
+		if _, e := time.Parse(time.DateOnly, date); e != nil {
+			fail(w, 400, "Некорректная дата сна")
+			return
+		}
+		d, e := a.SleepStages(r.Context(), date)
+		if e != nil {
+			fail(w, 400, e.Error())
+			return
+		}
+		reply(w, 200, d)
+	})
 	api.HandleFunc("GET /api/connect/publications", func(w http.ResponseWriter, r *http.Request) {
 		items, e := a.Publications()
 		if e != nil {
@@ -67,7 +81,7 @@ func connectRoutes(api *http.ServeMux, a *app.App) {
 		}
 		reply(w, 200, d)
 	})
-	api.HandleFunc("POST /api/plans/{id}/send", func(w http.ResponseWriter, r *http.Request) {
+	api.HandleFunc("POST /api/plans/{id}/send", planWrite(a, func(w http.ResponseWriter, r *http.Request) {
 		id, e := strconv.ParseInt(r.PathValue("id"), 10, 64)
 		if e != nil || id < 1 {
 			fail(w, 400, "Некорректный ID тренировки")
@@ -85,5 +99,5 @@ func connectRoutes(api *http.ServeMux, a *app.App) {
 			return
 		}
 		reply(w, 200, map[string]any{"queued": d.Queued, "workout_id": d.WorkoutID, "date": d.Date, "queued_at": d.UpdatedAt, "message": "Тренировка сохранена в Garmin Connect, добавлена в календарь и поставлена в очередь устройства. Синхронизируйте часы и проверьте список тренировок"})
-	})
+	}))
 }

@@ -85,6 +85,12 @@ def run(req, factory=None):
             if not api.profile_id or int(api.profile_id) <= 0:
                 raise RuntimeError('missing account identity')
             result['account'] = str(api.profile_id)
+        elif action == 'sleep':
+            raw = api.get_sleep_data(req['date'])
+            levels = raw.get('sleepLevels') or []
+            if not isinstance(levels, list) or len(levels) > 10000:
+                raise ValueError('sleep levels limit')
+            result['sleep'] = {'dailySleepDTO': raw.get('dailySleepDTO') or {}, 'sleepLevels': levels}
         elif action == 'delete':
             result.update(delete_plan(api, req))
         elif action == 'devices':

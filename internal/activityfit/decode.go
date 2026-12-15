@@ -23,6 +23,8 @@ const maxRecords = 200000
 
 type listener struct {
 	series     []model.Series
+	route      []model.GeoPoint
+	metrics    []model.DetailMetric
 	start, end time.Time
 	count      int
 	truncated  bool
@@ -34,6 +36,147 @@ func newListener() *listener {
 func (l *listener) OnMesg(m proto.Message) {
 	if m.Num == mesgnum.Session {
 		session := mesgdef.NewSession(&m)
+		add := func(name string, v float64, unit string) {
+			if !math.IsNaN(v) && !math.IsInf(v, 0) {
+				l.metrics = append(l.metrics, model.DetailMetric{Name: name, Value: v, Unit: unit})
+			}
+		}
+		add("Время движения", session.TotalTimerTimeScaled(), "с")
+		add("Время с паузами", session.TotalElapsedTimeScaled(), "с")
+		add("Дистанция", session.TotalDistanceScaled()/1000, "км")
+		if session.AvgHeartRate != basetype.Uint8Invalid {
+			add("Средняя ЧСС", float64(session.AvgHeartRate), "уд/мин")
+		}
+		if session.MaxHeartRate != basetype.Uint8Invalid {
+			add("Максимальная ЧСС", float64(session.MaxHeartRate), "уд/мин")
+		}
+		if session.EnhancedAvgSpeed != basetype.Uint32Invalid {
+			add("Средняя скорость", session.EnhancedAvgSpeedScaled()*3.6, "км/ч")
+		} else {
+			add("Средняя скорость", session.AvgSpeedScaled()*3.6, "км/ч")
+		}
+		if session.EnhancedMaxSpeed != basetype.Uint32Invalid {
+			add("Максимальная скорость", session.EnhancedMaxSpeedScaled()*3.6, "км/ч")
+		} else {
+			add("Максимальная скорость", session.MaxSpeedScaled()*3.6, "км/ч")
+		}
+		if session.AvgCadence != basetype.Uint8Invalid {
+			add("Средний каденс", float64(session.AvgCadence), "циклов/мин")
+		}
+		if session.AvgPower != basetype.Uint16Invalid {
+			add("Средняя мощность", float64(session.AvgPower), "Вт")
+		}
+		if session.NormalizedPower != basetype.Uint16Invalid {
+			add("Нормализованная мощность", float64(session.NormalizedPower), "Вт")
+		}
+		if session.TotalCalories != basetype.Uint16Invalid {
+			add("Калории", float64(session.TotalCalories), "ккал")
+		}
+		if session.TotalAscent != basetype.Uint16Invalid {
+			add("Набор высоты", float64(session.TotalAscent), "м")
+		}
+		if session.TotalDescent != basetype.Uint16Invalid {
+			add("Спуск", float64(session.TotalDescent), "м")
+		}
+
+		if session.AvgStrokeCount != basetype.Uint32Invalid {
+			add("Среднее число гребков", session.AvgStrokeCountScaled(), "гребков/длина")
+		}
+		if session.AvgLapTime != basetype.Uint32Invalid {
+			add("Среднее время круга", session.AvgLapTimeScaled(), "с")
+		}
+		if session.EnhancedAvgAltitude != basetype.Uint32Invalid {
+			add("Средняя высота", session.EnhancedAvgAltitudeScaled(), "м")
+		}
+		if session.AvgDepth != basetype.Uint32Invalid {
+			add("Средняя глубина", session.AvgDepthScaled(), "м")
+		}
+		add("Средняя сложность маршрута", float64(session.AvgGrit), "kGrit")
+		add("Средняя плавность прохождения", float64(session.AvgFlow), "Flow")
+		if session.AvgStrokeDistance != basetype.Uint16Invalid {
+			add("Средняя длина гребка", session.AvgStrokeDistanceScaled(), "м")
+		}
+		if session.AvgGrade != basetype.Sint16Invalid {
+			add("Средний уклон", session.AvgGradeScaled(), "%")
+		}
+		if session.AvgPosGrade != basetype.Sint16Invalid {
+			add("Средний уклон подъёма", session.AvgPosGradeScaled(), "%")
+		}
+		if session.AvgNegGrade != basetype.Sint16Invalid {
+			add("Средний уклон спуска", session.AvgNegGradeScaled(), "%")
+		}
+		if session.AvgPosVerticalSpeed != basetype.Sint16Invalid {
+			add("Средняя скорость подъёма", session.AvgPosVerticalSpeedScaled(), "м/с")
+		}
+		if session.AvgNegVerticalSpeed != basetype.Sint16Invalid {
+			add("Средняя скорость спуска", session.AvgNegVerticalSpeedScaled(), "м/с")
+		}
+		if session.AvgBallSpeed != basetype.Uint16Invalid {
+			add("Средняя скорость мяча", session.AvgBallSpeedScaled(), "м/с")
+		}
+		if session.AvgVerticalOscillation != basetype.Uint16Invalid {
+			add("Среднее вертикальное колебание", session.AvgVerticalOscillationScaled(), "мм")
+		}
+		if session.AvgStanceTimePercent != basetype.Uint16Invalid {
+			add("Среднее время контакта с землёй", session.AvgStanceTimePercentScaled(), "%")
+		}
+		if session.AvgStanceTime != basetype.Uint16Invalid {
+			add("Среднее время контакта с землёй", session.AvgStanceTimeScaled(), "мс")
+		}
+		if session.AvgVerticalRatio != basetype.Uint16Invalid {
+			add("Среднее вертикальное соотношение", session.AvgVerticalRatioScaled(), "%")
+		}
+		if session.AvgStanceTimeBalance != basetype.Uint16Invalid {
+			add("Средний баланс контакта с землёй", session.AvgStanceTimeBalanceScaled(), "%")
+		}
+		if session.AvgStepLength != basetype.Uint16Invalid {
+			add("Средняя длина шага", session.AvgStepLengthScaled(), "мм")
+		}
+		if session.AvgVam != basetype.Uint16Invalid {
+			add("Средняя вертикальная скорость", session.AvgVamScaled(), "м/с")
+		}
+		if session.EnhancedAvgRespirationRate != basetype.Uint16Invalid {
+			add("Средняя частота дыхания", session.EnhancedAvgRespirationRateScaled(), "дыханий/мин")
+		}
+		if session.AvgCoreTemperature != basetype.Uint16Invalid {
+			add("Средняя температура тела", session.AvgCoreTemperatureScaled(), "°C")
+		}
+		if session.AvgTemperature != basetype.Sint8Invalid {
+			add("Средняя температура", float64(session.AvgTemperature), "°C")
+		}
+		if session.AvgLeftTorqueEffectiveness != basetype.Uint8Invalid {
+			add("Эффективность крутящего момента слева", session.AvgLeftTorqueEffectivenessScaled(), "%")
+		}
+		if session.AvgRightTorqueEffectiveness != basetype.Uint8Invalid {
+			add("Эффективность крутящего момента справа", session.AvgRightTorqueEffectivenessScaled(), "%")
+		}
+		if session.AvgLeftPedalSmoothness != basetype.Uint8Invalid {
+			add("Плавность педалирования слева", session.AvgLeftPedalSmoothnessScaled(), "%")
+		}
+		if session.AvgRightPedalSmoothness != basetype.Uint8Invalid {
+			add("Плавность педалирования справа", session.AvgRightPedalSmoothnessScaled(), "%")
+		}
+		if session.AvgCombinedPedalSmoothness != basetype.Uint8Invalid {
+			add("Общая плавность педалирования", session.AvgCombinedPedalSmoothnessScaled(), "%")
+		}
+		if session.AvgLeftPco != basetype.Sint8Invalid {
+			add("Среднее смещение платформы слева", float64(session.AvgLeftPco), "мм")
+		}
+		if session.AvgRightPco != basetype.Sint8Invalid {
+			add("Среднее смещение платформы справа", float64(session.AvgRightPco), "мм")
+		}
+		if session.AvgSpo2 != basetype.Uint8Invalid {
+			add("Средняя сатурация", float64(session.AvgSpo2), "%")
+		}
+		if session.AvgStress != basetype.Uint8Invalid {
+			add("Средний стресс", float64(session.AvgStress), "%")
+		}
+		if session.TotalTrainingEffect != basetype.Uint8Invalid {
+			add("Аэробный тренировочный эффект", session.TotalTrainingEffectScaled(), "/5")
+		}
+		if session.TotalAnaerobicTrainingEffect != basetype.Uint8Invalid {
+			add("Анаэробный тренировочный эффект", session.TotalAnaerobicTrainingEffectScaled(), "/5")
+		}
 		if validTime(session.StartTime) && (l.start.IsZero() || session.StartTime.Before(l.start)) {
 			l.start = session.StartTime
 		}
@@ -58,6 +201,12 @@ func (l *listener) OnMesg(m proto.Message) {
 		l.end = r.Timestamp
 	}
 	x := float64(r.Timestamp.UnixMilli()) / 1000
+	if r.PositionLat != basetype.Sint32Invalid && r.PositionLong != basetype.Sint32Invalid {
+		lat, lon := r.PositionLatDegrees(), r.PositionLongDegrees()
+		if lat >= -90 && lat <= 90 && lon >= -180 && lon <= 180 {
+			l.route = append(l.route, model.GeoPoint{Latitude: lat, Longitude: lon, Time: x})
+		}
+	}
 	add := func(i int, value float64) {
 		if !math.IsNaN(value) && !math.IsInf(value, 0) {
 			l.series[i].Points = append(l.series[i].Points, model.Point{X: x, Y: value})
@@ -141,6 +290,11 @@ func Decode(ctx context.Context, data []byte, title string) (model.Detail, error
 		}
 	}
 	d := model.Detail{Kind: "activity", Title: title, Start: l.start.Unix(), Duration: l.end.Sub(l.start).Seconds(), Series: []model.Series{}, Notes: []string{"Время с начала записи, включая паузы. Пропущенные измерения не заменяются нулём."}, FetchedAt: time.Now().Unix()}
+	d.Route = l.route
+	d.Metrics = l.metrics
+	for i := range d.Route {
+		d.Route[i].Time -= float64(d.Start)
+	}
 	if l.start.IsZero() {
 		d.Start = 0
 		d.Duration = 0

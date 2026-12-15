@@ -8,6 +8,7 @@ import (
 	_ "github.com/mattn/go-sqlite3"
 	"os"
 	"path/filepath"
+	"time"
 )
 
 type Store struct{ db *sql.DB }
@@ -71,7 +72,12 @@ func Open(path string) (*Store, error) {
 			return nil, err
 		}
 	}
-	return &Store{db}, nil
+	s := &Store{db}
+	if e := s.initCoaching(); e != nil {
+		db.Close()
+		return nil, e
+	}
+	return s, nil
 }
 func (s *Store) Close() error { return s.db.Close() }
 func (s *Store) Get(k string) ([]byte, error) {
@@ -112,7 +118,7 @@ func (s *Store) Save(days []model.Day, as []model.Activity) error {
 	}
 	defer tx.Rollback()
 	for _, d := range days {
-		if _, err := tx.Exec("DELETE FROM kv WHERE key=?", "sleep_detail:"+d.Date); err != nil {
+		if _, err := tx.Exec("DELETE FROM kv WHERE key IN (?,?)", "sleep_detail:"+d.Date, "day_detail:"+d.Date); err != nil {
 			return err
 		}
 		v, e := json.Marshal(d)
@@ -175,6 +181,9 @@ func (s *Store) Plans() ([]model.Plan, error) {
 		}
 		if len(extra) > 0 {
 			var detail struct {
+				Kind                string         `json:"kind"`
+				CoachID             string         `json:"coach_id"`
+				AssignmentID        int64          `json:"assignment_id"`
 				Completed           bool           `json:"completed"`
 				CompletedActivityID string         `json:"completed_activity_id"`
 				Time                string         `json:"time"`
@@ -183,6 +192,9 @@ func (s *Store) Plans() ([]model.Plan, error) {
 			if e = json.Unmarshal(extra, &detail); e != nil {
 				return nil, e
 			}
+			p.Kind = detail.Kind
+			p.CoachID = detail.CoachID
+			p.AssignmentID = detail.AssignmentID
 			p.Completed = detail.Completed
 			p.CompletedActivityID = detail.CompletedActivityID
 			p.Time = detail.Time
@@ -204,8 +216,20 @@ func (s *Store) AddPlan(p model.Plan) (int64, error) {
 	return r.LastInsertId()
 }
 func (s *Store) DeletePlan(id int64) error {
-	_, e := s.db.Exec("DELETE FROM plans WHERE id=?", id)
-	return e
+	tx, e := s.db.Begin()
+	if e != nil {
+		return e
+	}
+	defer tx.Rollback()
+	// Keep the tombstone after deletion so the originating coach can see it.
+	_, e = tx.Exec(`INSERT INTO assignment_changes(assignment_id,kind,changed_at) SELECT assignment_id,'deleted',? FROM assignment_imports WHERE plan_id=? ON CONFLICT(assignment_id) DO UPDATE SET kind=excluded.kind,changed_at=excluded.changed_at`, time.Now().UTC().Format(time.RFC3339), id)
+	if e != nil {
+		return e
+	}
+	if _, e = tx.Exec("DELETE FROM plans WHERE id=?", id); e != nil {
+		return e
+	}
+	return tx.Commit()
 }
 func (s *Store) Delivered(slot string) (bool, error) {
 	var n int
@@ -224,7 +248,7 @@ func (s *Store) ReplaceGarmin(ciphertext []byte) error {
 		return e
 	}
 	defer tx.Rollback()
-	for _, q := range []string{"DELETE FROM kv WHERE key LIKE 'activity_detail:%' OR key LIKE 'sleep_detail:%' OR key LIKE 'activity_start:%' OR key LIKE 'forecast_sleep:%'", "DELETE FROM days", "DELETE FROM activities", "DELETE FROM kv WHERE key IN ('garmin_key','backfill_next','backfill_done','last_sync','garmin_retry_at')"} {
+	for _, q := range []string{"DELETE FROM kv WHERE key LIKE 'activity_detail:%' OR key LIKE 'day_detail:%' OR key LIKE 'sleep_detail:%' OR key LIKE 'activity_start:%' OR key LIKE 'forecast_sleep:%'", "DELETE FROM days", "DELETE FROM activities", "DELETE FROM kv WHERE key IN ('garmin_key','history_start','backfill_next','backfill_done','last_sync','garmin_retry_at')"} {
 		if _, e = tx.Exec(q); e != nil {
 			return e
 		}
@@ -247,34 +271,65 @@ func (s *Store) Activity(id string) (model.Activity, error) {
 	return a, e
 }
 func (s *Store) Plan(id int64) (model.Plan, error) {
-	plans, e := s.Plans()
+	return scanPlan(s.db.QueryRow("SELECT date,title,minutes,notes,details FROM plans WHERE id=?", id), id)
+}
+func scanPlan(row interface{ Scan(...any) error }, id int64) (model.Plan, error) {
+	var p model.Plan
+	var date, title, notes string
+	var minutes int
+	var extra []byte
+	e := row.Scan(&date, &title, &minutes, &notes, &extra)
 	if e != nil {
-		return model.Plan{}, e
+		return p, e
 	}
-	for _, p := range plans {
-		if p.ID == id {
-			return p, nil
+	if len(extra) > 0 {
+		if e = json.Unmarshal(extra, &p); e != nil {
+			return p, e
 		}
 	}
-	return model.Plan{}, sql.ErrNoRows
+	p.ID = id
+	p.Date = date
+	p.Title = title
+	p.Minutes = minutes
+	p.Notes = notes
+	return p, nil
+}
+func planInTx(tx *sql.Tx, id int64) (model.Plan, error) {
+	return scanPlan(tx.QueryRow("SELECT date,title,minutes,notes,details FROM plans WHERE id=?", id), id)
 }
 func (s *Store) UpdatePlan(p model.Plan) error {
 	b, e := json.Marshal(p)
 	if e != nil {
 		return e
 	}
-	r, e := s.db.Exec("UPDATE plans SET date=?,title=?,minutes=?,notes=?,details=? WHERE id=?", p.Date, p.Title, p.Minutes, p.Notes, b, p.ID)
+	tx, e := s.db.Begin()
 	if e != nil {
 		return e
 	}
-	n, e := r.RowsAffected()
+	defer tx.Rollback()
+	old, e := planInTx(tx, p.ID)
 	if e != nil {
 		return e
 	}
-	if n == 0 {
-		return sql.ErrNoRows
+	if _, e = tx.Exec("UPDATE plans SET date=?,title=?,minutes=?,notes=?,details=? WHERE id=?", p.Date, p.Title, p.Minutes, p.Notes, b, p.ID); e != nil {
+		return e
 	}
-	return nil
+	if old.AssignmentID > 0 {
+		before, e := model.PlanDigest(old)
+		if e != nil {
+			return e
+		}
+		after, e := model.PlanDigest(p)
+		if e != nil {
+			return e
+		}
+		if before != after {
+			if _, e = tx.Exec("INSERT INTO assignment_changes(assignment_id,kind,changed_at) VALUES(?,'modified',?) ON CONFLICT(assignment_id) DO UPDATE SET kind=excluded.kind,changed_at=excluded.changed_at", old.AssignmentID, time.Now().UTC().Format(time.RFC3339)); e != nil {
+				return e
+			}
+		}
+	}
+	return tx.Commit()
 }
 
 func (s *Store) RegisterUser(id int64) error {
@@ -315,4 +370,26 @@ func (s *Store) ValuesWithPrefix(prefix string) (map[string][]byte, error) {
 		out[key] = value
 	}
 	return out, rows.Err()
+}
+
+func (s *Store) ResetHistory(date string) error {
+	tx, e := s.db.Begin()
+	if e != nil {
+		return e
+	}
+	defer tx.Rollback()
+	for _, key := range []string{"history_start", "backfill_next"} {
+		if _, e = tx.Exec("INSERT INTO kv(key,value) VALUES(?,?) ON CONFLICT(key) DO UPDATE SET value=excluded.value", key, []byte(date)); e != nil {
+			return e
+		}
+	}
+	if _, e = tx.Exec("DELETE FROM kv WHERE key='backfill_done'"); e != nil {
+		return e
+	}
+	return tx.Commit()
+}
+
+func (s *Store) DeletePrefix(prefix string) error {
+	_, e := s.db.Exec("DELETE FROM kv WHERE substr(key,1,?)=?", len(prefix), prefix)
+	return e
 }

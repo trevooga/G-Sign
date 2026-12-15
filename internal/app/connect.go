@@ -156,6 +156,9 @@ func (a *App) DisconnectConnect() error {
 		return errors.New("Дождитесь завершения операции Garmin Connect")
 	}
 	defer a.connectMu.Unlock()
+	if e := a.Store.DeletePrefix("connect_sleep:"); e != nil {
+		return e
+	}
 	return a.Store.Delete("connect_session")
 }
 func (a *App) ConnectDevices(ctx context.Context) ([]connect.Device, error) {
@@ -185,7 +188,7 @@ func (a *App) DeliverPlan(ctx context.Context, id int64, device string) (Deliver
 	if a.Config.Demo {
 		return d, ErrDemoCredentials
 	}
-	if _, e := strconv.ParseUint(device, 10, 64); e != nil || device == "0" {
+	if _, e := strconv.ParseUint(device, 10, 64); device != "" && (e != nil || device == "0") {
 		return d, errors.New("Выберите устройство Garmin")
 	}
 	if !a.connectMu.TryLock() {
@@ -233,6 +236,18 @@ func (a *App) DeliverPlan(ctx context.Context, id int64, device string) (Deliver
 	devices, e := a.callConnect(ctx, &s, map[string]any{"action": "devices"})
 	if e != nil {
 		return d, e
+	}
+	if device == "" {
+		device, e = a.lastDeliveredDevice(s.Account)
+		if e != nil {
+			return d, e
+		}
+		if device == "" && len(devices.Devices) == 1 {
+			device = devices.Devices[0].ID
+		}
+		if device == "" {
+			return d, errors.New("Последние часы не определены. Спортсмену нужно один раз выбрать устройство при отправке тренировки")
+		}
 	}
 	found := false
 	for _, v := range devices.Devices {
@@ -302,6 +317,9 @@ func (a *App) DeliverPlan(ctx context.Context, id int64, device string) (Deliver
 		if e = save(); e != nil {
 			return d, e
 		}
+	}
+	if e = a.Store.Put(lastDeviceKey(s.Account), []byte(device)); e != nil {
+		return d, e
 	}
 	return d, nil
 }
@@ -464,4 +482,44 @@ func (a *App) DeletePublication(ctx context.Context, ref string) error {
 		return errors.New("Garmin не подтвердил удаление")
 	}
 	return a.Store.Delete(ref)
+}
+
+func lastDeviceKey(account string) string {
+	h := sha256.Sum256([]byte(account))
+	return fmt.Sprintf("connect_last_device:%x", h[:12])
+}
+
+// Prefer the durable last successful queue acknowledgment. Older installations
+// recover from their account-scoped delivery ledger without guessing a device.
+func (a *App) lastDeliveredDevice(account string) (string, error) {
+	b, e := a.Store.Get(lastDeviceKey(account))
+	if e != nil {
+		return "", e
+	}
+	if len(b) > 0 {
+		return string(b), nil
+	}
+	rows, e := a.Store.ValuesWithPrefix(publicationPrefix(account))
+	if e != nil {
+		return "", e
+	}
+	latest, device := "", ""
+	ambiguous := false
+	for _, raw := range rows {
+		var d Delivery
+		if json.Unmarshal(raw, &d) != nil || !d.Queued || d.DeviceID == "" || d.UpdatedAt == "" {
+			continue
+		}
+		if d.UpdatedAt > latest {
+			latest = d.UpdatedAt
+			device = d.DeviceID
+			ambiguous = false
+		} else if d.UpdatedAt == latest && device != d.DeviceID {
+			ambiguous = true
+		}
+	}
+	if ambiguous {
+		return "", nil
+	}
+	return device, nil
 }

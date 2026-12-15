@@ -78,3 +78,34 @@ func TestConditionalRepeatsAndNestedIndices(t *testing.T) {
 		t.Fatal("nested repeat-until time invalid")
 	}
 }
+
+func TestStrengthRepetitionsAndCoachingCuesRoundTripFIT(t *testing.T) {
+	p := model.Plan{Date: "2026-12-16", Title: "Силовая", Workout: &model.Workout{Sport: "training", Steps: []model.WorkoutStep{{Kind: "active", Name: "Приседания", Duration: model.Criterion{Type: "reps", Value: 12}, Target: model.Target{Type: "open"}, WeightKG: 42.5, Effort: 7, Tempo: "3–1–1", Notes: "Контроль техники"}, {Kind: "rest", Duration: model.Criterion{Type: "time", Value: 90}}}}}
+	b, e := Encode(p)
+	if e != nil {
+		t.Fatal(e)
+	}
+	fit, e := decoder.New(bytes.NewReader(b)).Decode()
+	if e != nil {
+		t.Fatal(e)
+	}
+	w := filedef.NewWorkout(fit.Messages...)
+	if w.Workout.Sport != typedef.SportTraining || w.WorkoutSteps[0].DurationType != typedef.WktStepDurationReps || w.WorkoutSteps[0].DurationValue != 12 {
+		t.Fatal("strength sport/reps lost")
+	}
+	if got := w.WorkoutSteps[0].Notes; got != "Вес: 42.5 кг · RPE: 7/10 · Темп повторения: 3–1–1 · Контроль техники" {
+		t.Fatalf("coaching cues lost: %q", got)
+	}
+	if w.WorkoutSteps[1].DurationValue != 90000 {
+		t.Fatal("rest duration changed")
+	}
+	for _, edit := range []func(*model.WorkoutStep){func(s *model.WorkoutStep) { s.WeightKG = -1 }, func(s *model.WorkoutStep) { s.Effort = 11 }, func(s *model.WorkoutStep) { s.Tempo = "3\n1" }} {
+		s := p.Workout.Steps[0]
+		edit(&s)
+		q := p
+		q.Workout = &model.Workout{Sport: "training", Steps: []model.WorkoutStep{s}}
+		if ValidatePlan(q) == nil {
+			t.Fatal("invalid coaching cue accepted")
+		}
+	}
+}

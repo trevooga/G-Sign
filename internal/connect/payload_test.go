@@ -31,3 +31,15 @@ func TestConnectUnitsAndNestedIntervals(t *testing.T) {
 		t.Fatal("unsupported target silently changed")
 	}
 }
+
+func TestCoachingCuesArePortableConnectInstructions(t *testing.T) {
+	p := model.Plan{Date: "2026-12-16", Title: "Ride", Workout: &model.Workout{Sport: "cycling", Steps: []model.WorkoutStep{{Kind: "active", Duration: model.Criterion{Type: "time", Value: 600}, Target: model.Target{Type: "power_watts", Low: 180, High: 200}, Effort: 6, Notes: "Ровный темп"}}}}
+	payload, e := Payload(p, "marker")
+	if e != nil {
+		t.Fatal(e)
+	}
+	s := payload["workoutSegments"].([]any)[0].(map[string]any)["workoutSteps"].([]any)[0].(map[string]any)
+	if s["description"] != " RPE: 6/10 · Ровный темп" || s["targetValueOne"] != float64(180) {
+		t.Fatalf("instructions or native power target lost: %#v", s)
+	}
+}

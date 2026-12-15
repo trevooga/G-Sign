@@ -18,10 +18,10 @@ Demo and production use different databases. Credentials and health data stay ou
 
 - `internal/model/details.go`: detailed chart series and structured workout model.
 - `internal/garmin/details.go`: original activity FIT and measured overnight series, bounded to actual sleep times.
-- `internal/activityfit/`: bounded FIT/ZIP decoding, no GPS persistence.
+- `internal/activityfit/`: bounded FIT/ZIP decoding, GPS routes and normalized session summaries in the private activity-detail cache.
 - `internal/workout/`: workout validation, nested repeat encoding and FIT export.
 - `internal/app/details.go`: detail cache and shared Garmin request lock.
-- `internal/web/assets/charts.js`: metric overlays, native scales, selection, zoom and sample readout.
+- `internal/web/assets/charts.js`: metric overlays, native scales, crosshair inspection, two-pointer zoom/pan and sample readout.
 - `internal/web/assets/planner.js`: nested step editor, templates, calendar and explicit FIT actions.
 - `tests/charts.test.cjs`: chart range, downsampling and scale checks.
 - `docs/WORKOUTS.md`: supported planning capabilities and Garmin delivery limits.
@@ -42,3 +42,28 @@ Demo and production use different databases. Credentials and health data stay ou
 - `internal/app/connect.go`, `assets/connect.js`: account-bound publication list and deletion after local-plan removal.
 - `.github/workflows/check.yml`, `deploy/ci/`: tested immutable image deployment through a forced SSH gateway, consistent backups and health rollback.
 - `tests/test_ci_deploy.py`: release archive rejection and SQLite WAL/key backup verification.
+
+## Profile and coaching (2026-12-15)
+
+- `internal/model/coaching.go`, `internal/store/coaching.go`: opaque profile IDs, verified Telegram identities, trainer mode, consent/revocation, multi-coach relationships, author-only notes, assignments, proposals and effort feedback. Shared relationship records live in the root database; health records stay in tenant databases.
+- `internal/web/coaching.go`: authenticated relationship ACLs; trainers can read athlete workouts/routes only after consent. Coach assignments are imported directly into the athlete calendar within an active accepted relationship; retries are idempotent. Revocation cancels pending offers and retains already accepted athlete plans. A coach can explicitly queue their own assignment using the athlete session internally; no per-plan acceptance or credential exposure is required.
+- `internal/web/profile.go`, `assets/social.js`: all-stored-history totals, recorded walking/hiking distance, steps heatmap with explicit missing days, week/month calendar, sports and competition markers, last-20 activity statistics.
+- `internal/app/history.go`: explicit start-date history import, bounded monthly checkpoints using the existing request pacing, timeout and retry job. Automatic initial import remains 90 days. Totals describe available data, not a guaranteed complete Garmin lifetime.
+- `assets/coaching.js`: athlete/coach views, invitations, private notes, proposals, athlete history/charts/feedback and Telegram profile links. Reuses the structured planner editor without a coach-history forecast.
+- `internal/provider/`, `internal/app/provider.go`: provider-neutral Reader boundary for history and detail requests; normalized workout, daily metric, chart and route DTOs. Garmin remains the only connected provider; authentication and delivery still use existing Garmin adapters.
+- `internal/activityfit/decode.go`, `assets/maps.js`: bounded GPS decoding and session metrics. GPS is now cached inside the existing private activity-detail cache. Map tiles load directly from OpenStreetMap only after a click and carry attribution; coordinates also fall under explicit trainer consent.
+- `assets/charts.js`: single-pointer crosshair inspection, two-pointer pan/zoom, glass icon controls and labeled axes; keyboard controls remain available.
+- `internal/web/coaching_test.go`, `internal/app/history_test.go`, `internal/activityfit/decode_test.go`, `tests/charts.test.cjs`: consent/isolation/revocation, two trainers, proposals and idempotent replacement, history resume, native FIT units/GPS and pointer gesture regression checks.
+
+Official browser OAuth requires Garmin Developer Program application credentials and approved permissions. Personal API keys do not provide an authorization-code redirect flow; existing Connect password authentication remains an optional, collapsed alternative. Photos are not imported: activity pages link to Garmin Connect for photos and original fields. Competition exports are workouts; G-Sign's medal classification is local.
+
+- `internal/connect/sleep.go`, `internal/app/sleep.go`: separate Connect-only measured sleep-stage retrieval, UTC clipping and explicit gaps, encrypted session reuse and account-scoped cache cleared on disconnect. `assets/charts.js` supports categorical step series without synthesizing phases from totals.
+- `assets/motion.js`: accessible close crosses, modal closing motion and Escape handling. Profile heatmap fits the full year, supports explicit zoom and non-opening cell tooltips; overview has swipeable week/month views and native month selection.
+- `internal/web/coaching_delivery_test.go`, `internal/connect/sleep_test.go`, `internal/app/sleep_test.go`: malformed/file-like assignment rejection, athlete-only delivery session, measured sleep intervals and cache separation across Connect accounts.
+
+- `internal/web/coaching_state.go`, `internal/model/plan_content.go`: assignment state/provenance checks, normalized content digest and plan-write serialization. `POST /api/coaching/assignments/{id}/send` enforces active coach/assignment ownership and supports explicitly confirmed restoration.
+- `internal/store/coaching.go`, `internal/store/store.go`: per-assignment queue status, durable client edit/deletion events, idempotent restoration and new local IDs for deleted plans. No background resend.
+- `internal/app/connect.go`: account-scoped last successful watch, legacy ledger recovery, own-device validation and conservative selection when history is absent.
+- `assets/coaching.js`: coach send/resend, persistent client-change badges, read-only ten-second state refresh. `assets/app.js`, `style.css`: spaced settings page and form actions.
+
+- Редактор этапов: `internal/web/assets/planner.js` — спортивные наборы условий/целей и начальные силовые/плавательные этапы; `internal/model/details.go` — вес, RPE, темп повторения; `internal/workout/workout.go:StepNotes` — перенос этих подсказок в FIT/Connect как текстовые инструкции. Тесты `internal/workout/workout_test.go` и `internal/connect/payload_test.go` проверяют экспорт и валидацию.

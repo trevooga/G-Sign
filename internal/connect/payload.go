@@ -56,7 +56,7 @@ func Payload(p model.Plan, marker string) (map[string]any, error) {
 			if !ok {
 				return nil, errors.New("Для отправки Connect выберите окончание по времени, расстоянию, калориям, повторениям или LAP. Пороговые условия доступны в FIT")
 			}
-			d := map[string]any{"type": "ExecutableStepDTO", "stepOrder": n, "stepType": map[string]any{"stepTypeId": kinds[s.Kind], "stepTypeKey": kind}, "endCondition": map[string]any{"conditionTypeId": c.ID, "conditionTypeKey": c.Key}, "endConditionValue": s.Duration.Value, "description": s.Name + " " + s.Notes, "targetType": map[string]any{"workoutTargetTypeId": 1, "workoutTargetTypeKey": "no.target"}}
+			d := map[string]any{"type": "ExecutableStepDTO", "stepOrder": n, "stepType": map[string]any{"stepTypeId": kinds[s.Kind], "stepTypeKey": kind}, "endCondition": map[string]any{"conditionTypeId": c.ID, "conditionTypeKey": c.Key}, "endConditionValue": s.Duration.Value, "description": s.Name + " " + workout.StepNotes(s), "targetType": map[string]any{"workoutTargetTypeId": 1, "workoutTargetTypeKey": "no.target"}}
 			t := s.Target
 			id := 1
 			key := "no.target"

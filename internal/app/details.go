@@ -16,6 +16,9 @@ import (
 // data can still be read during a sync; new upstream work never runs in parallel.
 func (a *App) Detail(ctx context.Context, kind, id string, refresh bool) (model.Detail, error) {
 	cacheKey := kind + "_detail:" + id
+	if kind == "activity" {
+		cacheKey = "activity_detail:v2:" + id
+	}
 	if !refresh {
 		b, e := a.Store.Get(cacheKey)
 		if e != nil {
@@ -85,7 +88,7 @@ func (a *App) Detail(ctx context.Context, kind, id string, refresh bool) (model.
 		var activity model.Activity
 		activity, e = a.Store.Activity(id)
 		if e == nil {
-			d, e = a.Garmin.ActivityDetail(ctx, string(key), activity)
+			d, e = a.reader().ActivityDetail(ctx, string(key), activity)
 		}
 	} else {
 		st, err := a.Store.Settings()
@@ -96,7 +99,11 @@ func (a *App) Detail(ctx context.Context, kind, id string, refresh bool) (model.
 		if err != nil {
 			return d, err
 		}
-		d, e = a.Garmin.SleepDetail(ctx, string(key), id, loc)
+		if kind == "day" {
+			d, e = a.reader().DayDetail(ctx, string(key), id, loc)
+		} else {
+			d, e = a.reader().SleepDetail(ctx, string(key), id, loc)
+		}
 	}
 	if e != nil {
 		var status garmin.StatusError
@@ -122,6 +129,23 @@ func (a *App) demoDetail(kind, id string) model.Detail {
 	start := time.Now().Add(-2 * time.Hour).Truncate(time.Hour)
 	title := "Пробежка · пример FIT"
 	names := []model.Series{{ID: "heart_rate", Name: "ЧСС", Unit: "уд/мин", Color: "#ff958d"}, {ID: "speed", Name: "Скорость", Unit: "км/ч", Color: "#d5fa66"}, {ID: "altitude", Name: "Высота", Unit: "м", Color: "#c3b4ff"}}
+	if kind == "activity" {
+		if activity, e := a.Store.Activity(id); e == nil {
+			if activity.Seconds > 0 {
+				length = activity.Seconds
+			}
+			title = activity.Name
+			day, _ := time.ParseInLocation(time.DateOnly, activity.Date, mustLocation("Europe/Moscow"))
+			start = day.Add(8 * time.Hour)
+		}
+	}
+	if kind == "day" {
+		length = 24 * 3600
+		date, _ := time.ParseInLocation(time.DateOnly, id, mustLocation("Europe/Moscow"))
+		start = date
+		title = "ЧСС за день · " + id
+		names = names[:1]
+	}
 	if kind == "sleep" {
 		length = 8 * 3600
 		date, _ := time.ParseInLocation(time.DateOnly, id, mustLocation("Europe/Moscow"))
@@ -157,7 +181,15 @@ func (a *App) demoDetail(kind, id string) model.Detail {
 	if kind == "sleep" {
 		notes = append(notes, "Интервалы фаз Personal API не предоставляет.")
 	}
-	return model.Detail{Kind: kind, Title: title, Start: start.Unix(), Duration: length, Series: names, Notes: notes, FetchedAt: time.Now().Unix()}
+	d := model.Detail{Kind: kind, Title: title, Start: start.Unix(), Duration: length, Series: names, Notes: notes, FetchedAt: time.Now().Unix()}
+	if kind == "activity" {
+		for t := 0.0; t <= length; t += 30 {
+			angle := 2 * math.Pi * t / length
+			d.Route = append(d.Route, model.GeoPoint{Latitude: 55.75 + .005*math.Sin(angle), Longitude: 37.61 + .01*math.Cos(angle), Time: t})
+		}
+		d.Notes = append(d.Notes, "Маршрут демонстрационный и не связан с местоположением пользователя.")
+	}
+	return d
 }
 
 // Forecasts never read/decode full-resolution activity FIT series while typing.

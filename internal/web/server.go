@@ -32,6 +32,8 @@ func Handler(a *app.App) http.Handler {
 	mux.Handle("/", http.FileServer(http.FS(files)))
 	mux.HandleFunc("GET /health", func(w http.ResponseWriter, r *http.Request) { reply(w, 200, map[string]string{"status": "ok"}) })
 	api := http.NewServeMux()
+	coachingRoutes(api, a)
+	profileRoutes(api, a)
 	connectRoutes(api, a)
 	planRoutes(api, a)
 	api.HandleFunc("GET /api/dashboard", func(w http.ResponseWriter, r *http.Request) {
@@ -108,6 +110,8 @@ func Handler(a *app.App) http.Handler {
 		if !decode(w, r, &p) {
 			return
 		}
+		p.CoachID = ""
+		p.AssignmentID = 0
 		p.Completed = false
 		p.CompletedActivityID = ""
 		p.Title = strings.TrimSpace(p.Title)
@@ -125,7 +129,7 @@ func Handler(a *app.App) http.Handler {
 		a.InvalidateForecast()
 		reply(w, 201, p)
 	})
-	api.HandleFunc("DELETE /api/plans/{id}", func(w http.ResponseWriter, r *http.Request) {
+	api.HandleFunc("DELETE /api/plans/{id}", planWrite(a, func(w http.ResponseWriter, r *http.Request) {
 		id, e := strconv.ParseInt(r.PathValue("id"), 10, 64)
 		if e != nil || id <= 0 {
 			fail(w, 400, "Некорректный ID тренировки")
@@ -137,7 +141,7 @@ func Handler(a *app.App) http.Handler {
 		}
 		a.InvalidateForecast()
 		w.WriteHeader(204)
-	})
+	}))
 	api.HandleFunc("GET /api/activities/{id}/detail", func(w http.ResponseWriter, r *http.Request) {
 		id := r.PathValue("id")
 		if !garmin.ValidActivityID(id) && !(a.Config.Demo && strings.HasPrefix(id, "demo-")) {
@@ -164,7 +168,7 @@ func Handler(a *app.App) http.Handler {
 		}
 		reply(w, 200, d)
 	})
-	api.HandleFunc("PUT /api/plans/{id}", func(w http.ResponseWriter, r *http.Request) {
+	api.HandleFunc("PUT /api/plans/{id}", planWrite(a, func(w http.ResponseWriter, r *http.Request) {
 		id, e := strconv.ParseInt(r.PathValue("id"), 10, 64)
 		if e != nil || id < 1 {
 			fail(w, 400, "Некорректный ID плана")
@@ -179,6 +183,8 @@ func Handler(a *app.App) http.Handler {
 			fail(w, 404, "План не найден")
 			return
 		}
+		p.CoachID = old.CoachID
+		p.AssignmentID = old.AssignmentID
 		p.ID = id
 		p.Completed = old.Completed
 		p.CompletedActivityID = old.CompletedActivityID
@@ -198,7 +204,7 @@ func Handler(a *app.App) http.Handler {
 		}
 		a.InvalidateForecast()
 		reply(w, 200, p)
-	})
+	}))
 	api.HandleFunc("GET /api/plans/{id}/fit", func(w http.ResponseWriter, r *http.Request) {
 		id, e := strconv.ParseInt(r.PathValue("id"), 10, 64)
 		if e != nil || id < 1 {
@@ -224,7 +230,25 @@ func Handler(a *app.App) http.Handler {
 		w.Write(b)
 	})
 
+	api.HandleFunc("GET /api/activities/{id}", func(w http.ResponseWriter, r *http.Request) {
+		activity, e := a.Store.Activity(r.PathValue("id"))
+		if e != nil {
+			fail(w, 404, "Тренировка не найдена")
+			return
+		}
+		reply(w, 200, activity)
+	})
 	api.HandleFunc("GET /api/activities", func(w http.ResponseWriter, r *http.Request) {
+		if r.URL.Query().Get("days") == "all" {
+			as, e := a.Store.Activities("0001-01-01", "9999-12-31")
+			if e != nil {
+				internal(w, e)
+				return
+			}
+			reply(w, 200, as)
+			return
+		}
+
 		n, e := strconv.Atoi(r.URL.Query().Get("days"))
 		if e != nil || (n != 30 && n != 90) {
 			fail(w, 400, "Выберите историю за 30 или 90 дней")
@@ -299,6 +323,10 @@ func Handler(a *app.App) http.Handler {
 				return
 			}
 		}
+		if e := syncIdentity(a, r); e != nil {
+			internal(w, e)
+			return
+		}
 		api.ServeHTTP(w, r)
 	}))
 	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
@@ -312,7 +340,7 @@ func Handler(a *app.App) http.Handler {
 		w.Header().Set("Cache-Control", "no-store")
 		w.Header().Set("X-Content-Type-Options", "nosniff")
 		w.Header().Set("Referrer-Policy", "no-referrer")
-		w.Header().Set("Content-Security-Policy", "default-src 'self'; script-src 'self' https://telegram.org; style-src 'self'; connect-src 'self'; img-src 'self' data:; object-src 'none'; base-uri 'none'; form-action 'self'; frame-ancestors https://web.telegram.org https://*.telegram.org")
+		w.Header().Set("Content-Security-Policy", "default-src 'self'; script-src 'self' https://telegram.org; style-src 'self'; connect-src 'self'; img-src 'self' data: https://t.me https://*.telegram.org https://*.telegram-cdn.org https://tile.openstreetmap.org; object-src 'none'; base-uri 'none'; form-action 'self'; frame-ancestors https://web.telegram.org https://*.telegram.org")
 		mux.ServeHTTP(w, r)
 	})
 }
@@ -332,7 +360,7 @@ func internal(w http.ResponseWriter, e error) {
 }
 func decode(w http.ResponseWriter, r *http.Request, v any) bool {
 	limit := int64(16 << 10)
-	if strings.HasPrefix(r.URL.Path, "/api/plans") {
+	if strings.HasPrefix(r.URL.Path, "/api/plans") || strings.HasPrefix(r.URL.Path, "/api/coaching") {
 		limit = 512 << 10
 	}
 	r.Body = http.MaxBytesReader(w, r.Body, limit)

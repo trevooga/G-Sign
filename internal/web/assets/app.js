@@ -34,10 +34,8 @@ const titles = {
     "Движение вперёд.",
     "История активности и ваши следующие тренировки.",
   ],
-  analytics: [
-    "Смотрите шире.",
-    "Средние показатели и история за выбранный период.",
-  ],
+  coaching: ["Тренируемся вместе.", "Тренеры, спортсмены и совместные планы."],
+  profile: ["Ваш профиль.", "Каждый шаг имеет значение."],
   settings: ["Всё под вас.", "Подключение Garmin и расписание отчётов."],
 };
 function showError(message) {
@@ -64,7 +62,17 @@ async function api(path, method = "GET", body) {
 function button(text, action, cls = "") {
   const b = el("button", cls, text);
   b.type = "button";
-  b.addEventListener("click", action);
+  if (text === "Закрыть") {
+    b.textContent = "×";
+    b.classList.add("dialog-close");
+    b.setAttribute("aria-label", "Закрыть");
+  }
+  b.addEventListener("click", (e) => {
+    const dialog = b.closest("dialog");
+    if (text === "Закрыть" && dialog)
+      GSignMotion.close(dialog, () => action(e));
+    else action(e);
+  });
   return b;
 }
 async function guarded(btn, fn) {
@@ -212,9 +220,119 @@ function overview(root) {
     metric("Калории сегодня", fmt(today?.calories), "ккал", data.today_date),
     metric("ЧСС в покое", fmt(today?.resting_hr), "уд/мин", "За сегодня"),
   );
+  grid.children[0].classList.add("metric-link");
+  grid.children[0].tabIndex = 0;
+  grid.children[0].setAttribute("role", "button");
+  const showSteps = () =>
+    openMetric("Шаги за доступную историю", () =>
+      api("profile").then((p) => ({
+        kind: "trend",
+        title: "Шаги",
+        start: Date.parse(p.year + "-01-01T00:00:00Z") / 1000,
+        duration: 366 * 86400,
+        series: [
+          {
+            id: "steps",
+            name: "Шаги",
+            unit: "шагов",
+            color: "#6ee785",
+            points: p.days
+              .filter((d) => d.steps != null)
+              .map((d) => ({
+                x:
+                  (Date.parse(d.date + "T00:00:00Z") -
+                    Date.parse(p.year + "-01-01T00:00:00Z")) /
+                  1000,
+                y: d.steps,
+              })),
+          },
+        ],
+        notes: ["Дневные значения, доступные после синхронизации."],
+      })),
+    );
+  grid.children[0].addEventListener("click", showSteps);
+  grid.children[0].addEventListener("keydown", (e) => {
+    if (e.key === "Enter" || e.key === " ") {
+      e.preventDefault();
+      showSteps();
+    }
+  });
+  const heart = grid.children[1];
+  heart.classList.add("metric-link");
+  heart.tabIndex = 0;
+  heart.setAttribute("role", "button");
+  const showHeart = () =>
+    openMetric("ЧСС сегодня", () => api("days/" + data.today_date + "/detail"));
+  heart.addEventListener("click", showHeart);
+  heart.addEventListener("keydown", (e) => {
+    if (e.key === "Enter" || e.key === " ") {
+      e.preventDefault();
+      showHeart();
+    }
+  });
+  grid.children[2].classList.add("metric-link");
+  grid.children[2].tabIndex = 0;
+  grid.children[2].setAttribute("role", "button");
+  const showSleep = () => {
+    sleepDate = last?.date || data.today_date;
+    switchTab("sleep");
+  };
+  grid.children[2].addEventListener("click", showSleep);
+  grid.children[2].addEventListener("keydown", (e) => {
+    if (e.key === "Enter" || e.key === " ") {
+      e.preventDefault();
+      showSleep();
+    }
+  });
+  for (const [index, key, title, unit, color] of [
+    [3, "body_battery", "Body Battery", "/100", "#d5fa66"],
+    [4, "calories", "Калории", "ккал", "#ffca80"],
+    [5, "resting_hr", "ЧСС в покое", "уд/мин", "#ff958d"],
+  ]) {
+    const c = grid.children[index],
+      open = () =>
+        openMetric(title + " · по дням", async () => {
+          const history = await api("dashboard?days=30"),
+            start =
+              Date.parse(history.today_date + "T00:00:00Z") / 1000 - 29 * 86400;
+          return {
+            kind: "trend",
+            title,
+            start,
+            duration: 29 * 86400,
+            series: [
+              {
+                id: key,
+                name: title,
+                unit,
+                color,
+                points: history.days
+                  .filter((d) => d[key] != null)
+                  .map((d) => ({
+                    x: Date.parse(d.date + "T00:00:00Z") / 1000 - start,
+                    y: d[key],
+                  })),
+              },
+            ],
+            notes: [
+              "Дневные значения за последние 30 дней. Данные без измерений пропускаются.",
+            ],
+          };
+        });
+    c.classList.add("metric-link");
+    c.tabIndex = 0;
+    c.setAttribute("role", "button");
+    c.addEventListener("click", open);
+    c.addEventListener("keydown", (e) => {
+      if (e.key === "Enter" || e.key === " ") {
+        e.preventDefault();
+        open();
+      }
+    });
+  }
   root.append(grid);
   const upcoming = card("Предстоящие тренировки");
-  upcoming.classList.add("section-gap");
+  upcoming.classList.add("section-gap", "upcoming-highlight");
   const plans = data.upcoming_plans || [];
   if (!plans.length)
     upcoming.append(el("p", "empty", "Предстоящих тренировок пока нет"));
@@ -232,6 +350,12 @@ function overview(root) {
   const open = button("Открыть календарь", () => switchTab("workouts"));
   upcoming.append(open);
   root.append(upcoming);
+  GSignSocial.calendar(root, {
+    api,
+    today: data.today_date,
+    activity: openActivity,
+  });
+
   if (last) {
     const c = card("Последняя ночь", last.date);
     c.classList.add("section-gap");
@@ -264,6 +388,13 @@ function mountDetail(container, path, key) {
       container.replaceChildren(
         GSignCharts.create(detail, { key, timezone: data.settings.timezone }),
       );
+      if (detail.metrics?.length) {
+        const metrics = el("div", "activity-summary");
+        for (const m of detail.metrics)
+          metrics.append(row(m.name, "", fmt(m.value, 2) + " " + m.unit));
+        container.prepend(metrics);
+      }
+      if (detail.kind === "activity") GSignMaps.route(container, detail.route);
       if (detail.day && container.sleepSummary)
         container.sleepSummary(detail.day);
     })
@@ -321,6 +452,18 @@ function sleepPage(root) {
       : data.days.find((d) => d.date === date);
   summaryFor(summary);
   root.append(metricRoot);
+  const stages = card("Гипнограмма", date),
+    stageGraph = el("div");
+  stages.classList.add("section-gap");
+  stages.append(stageGraph);
+  root.append(stages);
+  if (data.watch_delivery?.connected || data.status.demo) {
+    mountDetail(stageGraph, "sleep/" + date + "/stages", "stages:" + date);
+    stageGraph.sleepSummary = summaryFor;
+  } else
+    stageGraph.append(
+      button("Подключить Garmin Connect", () => switchTab("settings")),
+    );
   const detail = card("Ночные измерения", date);
   detail.classList.add("section-gap");
   const graph = el("div");
@@ -330,14 +473,7 @@ function sleepPage(root) {
   const phases = card("Фазы сна — суммарно", date);
   phases.classList.add("section-gap");
   const phasesBody = el("div");
-  phases.append(
-    phasesBody,
-    el(
-      "p",
-      "note",
-      "Garmin Personal API не предоставляет время начала и конца каждой фазы. Эти суммы не являются гипнограммой.",
-    ),
-  );
+  phases.append(phasesBody);
   root.append(phases);
   function phaseRows(d) {
     phasesBody.replaceChildren();
@@ -353,6 +489,7 @@ function sleepPage(root) {
     summaryFor(d);
     phaseRows(d);
   };
+  stageGraph.sleepSummary = graph.sleepSummary;
   mountDetail(graph, "sleep/" + date + "/detail", "sleep:" + date);
   input.addEventListener("change", () => {
     if (input.value) {
@@ -374,37 +511,49 @@ function labelInput(form, label, name, type = "text", value = "") {
   return input;
 }
 function workouts(root) {
- GSignConnect.publications(root,{api,connected:data.watch_delivery?.connected,onChange:()=>load(),onError:showError,onNotice:message=>tg?.showAlert?.(message)});
-  const s = data.summary,
-    grid = el("div", "grid");
-  grid.append(
-    metric("Тренировок", fmt(s.activities), "", "За выбранный период", true),
-    metric("Дистанция", fmt(s.distance / 1000, 1), "км", "Всего за период"),
-    metric(
-      "Длительность",
-      fmt(s.training_seconds / 60),
-      "мин",
-      "Всего за период",
-    ),
-    metric(
-      "Пульс тренировок",
-      fmt(s.training_hr),
-      "уд/мин",
-      "Взвешен по длительности",
-    ),
-  );
-  root.append(grid);
+  const grid = el("div", "grid");
+  root.append(el("p", "eyebrow", "ПОСЛЕДНИЕ 20 ТРЕНИРОВОК"), grid);
+  grid.append(el("p", "status loading", "Загрузка статистики…"));
+  api("training-summary")
+    .then((s) => {
+      if (!grid.isConnected) return;
+      grid.replaceChildren(
+        metric("Тренировок", fmt(s.activities), "", "Последние записи", true),
+        metric(
+          "Дистанция",
+          fmt(s.distance / 1000, 1),
+          "км",
+          "По последним 20 записям",
+        ),
+        metric(
+          "Длительность",
+          fmt(s.training_seconds / 60),
+          "мин",
+          "По последним 20 записям",
+        ),
+        metric(
+          "Средняя ЧСС",
+          fmt(s.training_hr),
+          "уд/мин",
+          "Взвешена по длительности",
+        ),
+      );
+    })
+    .catch((e) => {
+      if (grid.isConnected) grid.replaceChildren(el("p", "error", e.message));
+    });
+  const planner = el("article", "card section-gap");
+  root.append(planner);
   const history = card("История тренировок");
   history.classList.add("section-gap");
   historyPanel(history);
-  root.append(history);
-  const planner = card("Планы и интервалы");
-  planner.classList.add("section-gap");
-  root.append(planner);
   GSignPlanner.mount(planner, {
+    historyRoot: history,
+    onActivity: openActivity,
     plans: data.plans,
     delivery: data.watch_delivery,
     published: data.published_plans || {},
+    coaches: data.coaches || {},
     timezone: data.settings.timezone,
     today: data.today_date,
     api,
@@ -423,6 +572,25 @@ function workouts(root) {
           planner.prepend(notice);
         },
   });
+  const publications = el("details", "card section-gap");
+  publications.append(el("summary", "", "Публикации Garmin"));
+  const pub = el("div");
+  publications.append(pub);
+  let pubLoaded = false;
+  publications.addEventListener("toggle", () => {
+    if (publications.open && !pubLoaded) {
+      pubLoaded = true;
+      GSignConnect.publications(pub, {
+        api,
+        connected: data.watch_delivery?.connected,
+        onChange: () => load(),
+        onError: showError,
+        onNotice: (message) => tg?.showAlert?.(message),
+      });
+    }
+  });
+  root.append(publications);
+  root.append(history);
 }
 async function downloadPlan(p) {
   const response = await fetch("/api/plans/" + p.id + "/fit", {
@@ -443,7 +611,7 @@ async function downloadPlan(p) {
   a.remove();
   setTimeout(() => URL.revokeObjectURL(url), 60000);
 }
-function openActivity(a) {
+function openActivity(a, detailPath, readOnly = false) {
   const dialog = el("dialog", "detail-dialog"),
     heading = el("div", "section-title");
   heading.append(
@@ -454,23 +622,106 @@ function openActivity(a) {
     heading,
     el("p", "note", a.date + " · время графика включает паузы записи"),
   );
+  const summary = el("div", "activity-summary");
+  for (const [name, value] of [
+    ["Время", hours(a.seconds)],
+    ["Дистанция", fmt(a.meters / 1000, 2) + " км"],
+    ["Средняя ЧСС", fmt(a.average_hr) + " уд/мин"],
+    ["Максимальная ЧСС", fmt(a.max_hr) + " уд/мин"],
+  ])
+    summary.append(row(name, "", value));
+  dialog.append(GSignSocial.badge(a.type), summary);
+  if (!data.status.demo && /^\d+$/.test(a.id)) {
+    const original = el(
+      "a",
+      "button-link",
+      "Открыть запись и фото в Garmin Connect ↗",
+    );
+    original.href = "https://connect.garmin.com/modern/activity/" + a.id;
+    original.target = "_blank";
+    original.rel = "noopener noreferrer";
+    dialog.append(original);
+  }
+
+  if (!readOnly) {
+    const feedback = el("form", "feedback-form"),
+      comment = labelInput(
+        feedback,
+        "Как прошла тренировка? Комментарий увидят ваши тренеры",
+        "feedback-comment",
+        "textarea",
+      ),
+      effort = labelInput(
+        feedback,
+        "Нагрузка · 1 очень легко, 10 максимально тяжело",
+        "feedback-effort",
+        "number",
+        5,
+      ),
+      save = el("button", "primary", "Сохранить отзыв");
+    comment.maxLength = 2000;
+    effort.min = 1;
+    effort.max = 10;
+    effort.required = true;
+    save.type = "submit";
+    feedback.append(save);
+    dialog.append(feedback);
+    save.disabled = true;
+    api("feedback")
+      .then((items) => {
+        const f = items.find((f) => f.activity_id === a.id);
+        if (f) {
+          comment.value = f.comment;
+          effort.value = f.effort;
+        }
+        save.disabled = false;
+      })
+      .catch((e) => {
+        showError(e.message);
+      });
+    feedback.addEventListener("submit", (e) => {
+      e.preventDefault();
+      guarded(save, async () => {
+        await api(
+          "activities/" + encodeURIComponent(a.id) + "/feedback",
+          "PUT",
+          {
+            activity_id: a.id,
+            comment: comment.value,
+            effort: Number(effort.value),
+          },
+        );
+        save.textContent = "Отзыв сохранён";
+      });
+    });
+  }
   const graph = el("div");
   dialog.append(graph);
+  const feedbackForm = dialog.querySelector(".feedback-form");
+  if (feedbackForm) dialog.append(feedbackForm);
   document.body.append(dialog);
   dialog.addEventListener("close", () => {
     disposeCharts(dialog);
     dialog.remove();
   });
   dialog.showModal();
-  mountDetail(graph, "activities/" + a.id + "/detail", "activity:" + a.id);
+  mountDetail(
+    graph,
+    detailPath || "activities/" + a.id + "/detail",
+    detailPath || "activity:" + a.id,
+  );
 }
 function historyPanel(root) {
   const controls = el("div", "section-title"),
     range = el("select"),
     rows = el("div"),
     pager = el("div", "pager");
-  for (const n of [30, 90]) {
-    const o = el("option", "", `За ${n} дней`);
+  for (const n of [30, 90, "all"]) {
+    const o = el(
+      "option",
+      "",
+      n === "all" ? "Вся загруженная история" : `За ${n} дней`,
+    );
     o.value = n;
     o.selected = historyState.days === n;
     range.append(o);
@@ -509,13 +760,17 @@ function historyPanel(root) {
         ),
         open,
       );
-      rows.append(
-        row(
-          a.name || a.type,
-          a.date + " · ЧСС " + fmt(a.average_hr) + " уд/мин",
-          right,
-        ),
+      const item = row(
+        a.name || a.type,
+        a.date + " · ЧСС " + fmt(a.average_hr) + " уд/мин",
+        right,
       );
+      item.classList.add(
+        "activity-history-row",
+        "history-" + GSignSocial.sport(a.type),
+      );
+      item.firstElementChild.prepend(GSignSocial.badge(a.type));
+      rows.append(item);
     }
     if (total > 10) {
       const prev = button("← Назад", () => {
@@ -554,7 +809,7 @@ function historyPanel(root) {
       });
   }
   range.addEventListener("change", () => {
-    historyState.days = Number(range.value);
+    historyState.days = range.value === "all" ? "all" : Number(range.value);
     historyState.page = 0;
     fetchHistory();
   });
@@ -562,125 +817,142 @@ function historyPanel(root) {
   else fetchHistory();
 }
 
-function trendDetail() {
-  const days = chartDays();
-  const config = [
-    ["resting_hr", "ЧСС в покое", "уд/мин", "#ff958d"],
-    ["average_hr", "Средняя ЧСС", "уд/мин", "#83d9db"],
-    ["steps", "Шаги", "шагов", "#d5fa66"],
-    ["sleep_seconds", "Сон", "ч", "#c3b4ff"],
-    ["hrv", "HRV", "мс", "#ffca80"],
-    ["stress", "Стресс", "/100", "#87afff"],
-    ["body_battery", "Body Battery", "/100", "#d5fa66"],
-    ["calories", "Калории", "ккал", "#ffca80"],
-  ];
-  return {
-    kind: "trend",
-    title: "Динамика показателей",
-    start: Date.parse(days[0].date + "T00:00:00Z") / 1000,
-    duration: Math.max(1, (days.length - 1) * 86400),
-    series: config.map(([id, name, unit, color]) => ({
-      id,
-      name,
-      unit,
-      color,
-      points: days.flatMap((d, i) =>
-        d[id] == null
-          ? []
-          : [
-              {
-                x: i * 86400,
-                y: id === "sleep_seconds" ? d[id] / 3600 : d[id],
-              },
-            ],
-      ),
-    })),
-    notes: [
-      "ЧСС и HRV — дневные значения; шаги и калории — за каждый день; сон — длительность ночи. У каждого ряда своя шкала.",
-    ],
-  };
-}
-
-function analytics(root) {
-  const s = data.summary,
-    grid = el("div", "grid");
-  grid.append(
-    metric(
-      "Пульс в покое",
-      fmt(s.resting_hr),
-      "уд/мин",
-      "Среднее дневных значений",
-    ),
-    metric(
-      "Пульс за день",
-      fmt(s.average_hr),
-      "уд/мин",
-      "Среднее дневных измерений",
-    ),
-    metric(
-      "Пульс тренировок",
-      fmt(s.training_hr),
-      "уд/мин",
-      "Взвешен по длительности",
-    ),
-    metric("Сон", hours(s.sleep_seconds), "", "Среднее по измеренным ночам"),
+function openMetric(title, fetchDetail) {
+  const d = el("dialog", "detail-dialog"),
+    content = el("div");
+  d.append(
+    el("h2", "", title),
+    button("Закрыть", () => d.close()),
+    content,
   );
-  root.append(grid);
-  const c = card("Динамика показателей", `${period} дн.`);
-  c.classList.add("section-gap");
-  if (period === 1)
-    c.append(el("p", "note", "Для сравнения дней выберите неделю или месяц."));
-  else
-    c.append(
-      GSignCharts.create(trendDetail(), {
-        key: "trend:" + period,
-        timezone: data.settings.timezone,
-      }),
-    );
-  root.append(c);
-  const history = card("День за днём");
-  history.classList.add("section-gap");
-  const scroll = el("div", "table-scroll"),
-    table = el("table"),
-    thead = el("thead"),
-    tr = el("tr");
-  [
-    "Дата",
-    "Шаги",
-    "Покой, уд/мин",
-    "За день, уд/мин",
-    "Сон",
-    "HRV, мс",
-    "Стресс",
-  ].forEach((v) => tr.append(el("th", "", v)));
-  thead.append(tr);
-  const tbody = el("tbody");
-  [...data.days].reverse().forEach((d) => {
-    const r = el("tr");
-    [
-      d.date,
-      fmt(d.steps),
-      fmt(d.resting_hr),
-      fmt(d.average_hr),
-      hours(d.sleep_seconds),
-      fmt(d.hrv),
-      fmt(d.stress),
-    ].forEach((v) => r.append(el("td", "", v)));
-    tbody.append(r);
+  content.append(el("p", "status loading", "Загрузка измерений…"));
+  d.addEventListener("close", () => {
+    disposeCharts(d);
+    d.remove();
   });
-  table.append(thead, tbody);
-  scroll.append(table);
-  history.append(
-    scroll,
+  document.body.append(d);
+  d.showModal();
+  fetchDetail()
+    .then((detail) => {
+      if (content.isConnected)
+        content.replaceChildren(
+          GSignCharts.create(detail, { timezone: data.settings.timezone }),
+        );
+    })
+    .catch((e) => {
+      if (content.isConnected)
+        content.replaceChildren(el("p", "error", e.message));
+    });
+}
+function profile(root) {
+  GSignSocial.profile(root, {
+    api,
+    settings: () => switchTab("settings"),
+    fmt,
+    hours,
+    error: showError,
+  });
+}
+function coaching(root) {
+  GSignCoaching.mount(root, {
+    api,
+    today: data.today_date,
+    timezone: data.settings.timezone,
+    delivery: data.watch_delivery,
+    error: showError,
+    change: load,
+    activity: openActivity,
+    workouts: () => switchTab("workouts"),
+  });
+}
+function settings(root) {
+  root.classList.add("settings-page");
+  root.append(button("← Профиль", () => switchTab("profile")));
+  const mode = card("Режим аккаунта"),
+    toggle = el("input"),
+    label = el("label", "check");
+  toggle.type = "checkbox";
+  toggle.disabled = true;
+  label.append(
+    toggle,
+    document.createTextNode("Я тренер · показывать моих спортсменов"),
+  );
+  mode.append(
+    label,
     el(
       "p",
       "note",
-      "«—» означает отсутствие измерений. Пульс за день рассчитан по доступным отсчётам Garmin; за период усредняются дневные значения.",
+      "Вы можете одновременно быть тренером и заниматься у других тренеров. Переключение меняет вид раздела и не отзывает существующие разрешения.",
     ),
   );
+  root.append(mode);
+  api("coaching")
+    .then((x) => {
+      toggle.checked = x.profile.trainer;
+      toggle.disabled = false;
+    })
+    .catch((e) => showError(e.message));
+  toggle.addEventListener("change", () =>
+    guarded(toggle, async () => {
+      try {
+        await api("profile/mode", "PUT", { trainer: toggle.checked });
+      } catch (e) {
+        toggle.checked = !toggle.checked;
+        throw e;
+      }
+    }),
+  );
+  const consent = card("Вход на сайте Garmin");
+  const official = el(
+    "a",
+    "button-link",
+    "Открыть официальный Garmin Connect ↗",
+  );
+  official.href = "https://connect.garmin.com/app/settings/personalApiToken";
+  official.target = "_blank";
+  official.rel = "noopener noreferrer";
+  consent.append(
+    el(
+      "p",
+      "note",
+      "Для текущего Personal API войдите на сайте Garmin и создайте ключ. Вход с автоматическим возвратом требует доступа приложения к Garmin Developer Program. После его получения можно будет подключать Garmin без ввода пароля здесь.",
+    ),
+    official,
+  );
+  root.append(consent);
+
+  const history = card("Загрузить старую историю"),
+    hf = el("form"),
+    from = labelInput(
+      hf,
+      "С какой даты вы пользуетесь Garmin?",
+      "history-start",
+      "date",
+    );
+  from.min = "2000-01-01";
+  from.max = data.today_date;
+  from.required = true;
+  const backfill = el("button", "primary", "Загрузить историю с этой даты");
+  backfill.type = "submit";
+  backfill.disabled =
+    data.status.demo || data.status.running || !data.status.connected;
+  hf.append(backfill);
+  history.append(
+    el(
+      "p",
+      "note",
+      "Для статистики за всё время выберите дату начала использования Garmin. Загрузка идёт по месяцам и может занять несколько синхронизаций. При лимите Garmin прогресс сохраняется; следующее обновление продолжит загрузку.",
+    ),
+    hf,
+  );
+  hf.addEventListener("submit", (e) => {
+    e.preventDefault();
+    guarded(backfill, async () => {
+      await api("history", "POST", { start_date: from.value });
+      await load();
+    });
+  });
   root.append(history);
-}
-function settings(root) {
   const grid = el("div", "settings-grid"),
     connection = card(
       "Garmin Connect",
@@ -798,7 +1070,13 @@ function settings(root) {
   );
   grid.append(connection, schedule);
   root.append(grid);
- GSignConnect.settings(root,{status:data.watch_delivery,api,load,onError:showError,demo:data.status.demo});
+  GSignConnect.settings(root, {
+    status: data.watch_delivery,
+    api,
+    load,
+    onError: showError,
+    demo: data.status.demo,
+  });
 }
 function render() {
   if (!data) return;
@@ -813,7 +1091,7 @@ function render() {
   })
     .format(new Date())
     .toUpperCase();
-  $("#period").hidden = tab === "settings" || tab === "overview";
+  $("#period").hidden = tab !== "sleep";
   document.querySelectorAll("[data-tab]").forEach((b) => {
     if (b.dataset.tab === tab) b.setAttribute("aria-current", "page");
     else b.removeAttribute("aria-current");
@@ -829,8 +1107,15 @@ function render() {
   const content = $("#content"),
     oldScroll = scroller.scrollTop;
   disposeCharts(content);
-  content.replaceChildren();
-  ({ overview, sleep: sleepPage, workouts, analytics, settings })[tab](content);
+  document.querySelectorAll(".fab-wrap").forEach((n) => n.remove());
+  const view = el("div", "page-view");
+  content.replaceChildren(view);
+  ({ overview, sleep: sleepPage, workouts, coaching, profile, settings })[tab](
+    view,
+  );
+  content.classList.remove("tab-enter");
+  void content.offsetWidth;
+  content.classList.add("tab-enter");
   updateStatus(data.status);
   scroller.scrollTop = oldScroll;
 }
@@ -850,6 +1135,10 @@ function updateStatus(s) {
           " · " +
           data.settings.timezone
         : "Подключите Garmin в настройках, чтобы загрузить историю.";
+  $("#sync").classList.toggle("is-syncing", s.running);
+  $("#sync").setAttribute("aria-busy", String(s.running));
+  $("#sync").textContent = s.running ? "↻ Синхронизация…" : "↻ Обновить";
+  $("#status").classList.toggle("loading", s.running);
   $("#sync").disabled = s.running || (!s.connected && !s.demo);
   if (s.running && !poll) poll = setTimeout(pollStatus, 1500);
 }
@@ -874,7 +1163,9 @@ async function load(options = {}) {
     showError("");
     if (
       options.background &&
-      (tab === "settings" || (tab === "workouts" && GSignPlanner.isEditing()))
+      (tab === "settings" ||
+        tab === "coaching" ||
+        (tab === "workouts" && GSignPlanner.isEditing()))
     )
       updateStatus(data.status);
     else render();

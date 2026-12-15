@@ -31,6 +31,7 @@
     let min = Infinity,
       max = -Infinity;
     for (let i = lower(points, a); i < points.length && points[i].x <= b; i++) {
+      if (points[i].break) continue;
       min = Math.min(min, points[i].y);
       max = Math.max(max, points[i].y);
     }
@@ -69,6 +70,12 @@
     };
     for (let i = first; i < last; i++) {
       const p = points[i];
+      if (p.break) {
+        flush();
+        out.push(null);
+        bucket = -1;
+        continue;
+      }
       if (i > first && p.x - points[i - 1].x > gap) {
         flush();
         out.push(null);
@@ -115,12 +122,16 @@
       selected = new Set(
         saved?.selected || series.slice(0, 2).map((s) => s.id),
       ),
-      mode = "select",
       hover = null,
       raf = 0,
-      drag = null,
       pinch = null,
-      rect = null;
+      rect = null,
+      reveal =
+        window.matchMedia?.("(prefers-reduced-motion: reduce)").matches ===
+        false
+          ? 0
+          : 1,
+      revealStart = null;
     selected = new Set(
       [...selected].filter((id) => series.some((s) => s.id === id)),
     );
@@ -134,7 +145,8 @@
     canvas.setAttribute("role", "img");
     canvas.setAttribute(
       "aria-label",
-      detail.title + " — выберите участок для приближения",
+      detail.title +
+        " — один палец показывает значения, два изменяют масштаб и перемещают график",
     );
     canvas.tabIndex = 0;
     const button = (text, action) => {
@@ -152,17 +164,17 @@
       const span = (range[1] - range[0]) * factor;
       setRange(anchor - span * ratio, anchor + span * (1 - ratio));
     }
-    controls.append(
-      button("＋ Приблизить", () => zoom(0.5)),
-      button("− Отдалить", () => zoom(2)),
-      button("Весь график", () => setRange(0, total)),
-    );
-    const panButton = button("Режим: выделение", () => {
-      mode = mode === "select" ? "pan" : "select";
-      panButton.textContent =
-        mode === "pan" ? "Режим: перемещение" : "Режим: выделение";
-    });
-    controls.append(panButton);
+    for (const [icon, label, action] of [
+      ["＋", "Приблизить", () => zoom(0.5)],
+      ["−", "Отдалить", () => zoom(2)],
+      ["⛶", "Показать весь график", () => setRange(0, total)],
+    ]) {
+      const b = button(icon, action);
+      b.className = "glass-control";
+      b.setAttribute("aria-label", label);
+      b.title = label;
+      controls.append(b);
+    }
     const scaleLabels = new Map();
     series.forEach((s, i) => {
       const label = E("label", "chart-series series-" + s.id),
@@ -174,6 +186,12 @@
         if (input.checked) selected.add(s.id);
         else selected.delete(s.id);
         remember();
+        reveal =
+          window.matchMedia?.("(prefers-reduced-motion: reduce)").matches ===
+          false
+            ? 0
+            : 1;
+        revealStart = null;
         schedule();
       });
       const scale = E("small", "series-scale");
@@ -185,6 +203,7 @@
       );
       legend.append(label);
     });
+    legend.hidden = series.length === 1;
     const exact = E("form", "chart-exact"),
       from = E("input"),
       to = E("input");
@@ -215,25 +234,21 @@
       setRange(a, b);
     });
     if (detail.kind === "trend") exact.hidden = true;
-    root.append(
-      legend,
-      controls,
-      rangeLabel,
-      canvas,
-      readout,
-      exact,
-      message,
-      E(
-        "p",
-        "note",
-        "Выделите участок или сведите/разведите два пальца. Касание показывает значения. У каждого ряда — своя шкала; значения указаны в исходных единицах.",
-      ),
+    const stage = E("div", "chart-stage");
+    stage.append(canvas, readout);
+    root.append(legend, controls, rangeLabel, stage, exact, message);
+    const importantNotes = (detail.notes || []).filter((n) =>
+      /демонстрац|ограничена|нет временных|недоступ|ошиб|не вернул/i.test(n),
     );
-    (detail.notes || []).forEach((n) => root.append(E("p", "note", n)));
+    importantNotes.forEach((n) => root.append(E("p", "note", n)));
     const gapById = new Map(
       series.map((s) => [
         s.id,
-        detail.kind === "trend" ? 86400 * 1.5 : gapLimit(s.points),
+        s.step
+          ? Infinity
+          : detail.kind === "trend"
+            ? 86400 * 1.5
+            : gapLimit(s.points),
       ]),
     );
     function remember() {
@@ -241,7 +256,11 @@
       if (memories.size > 100) memories.delete(memories.keys().next().value);
     }
     function formatTime(t) {
-      if (detail.kind === "sleep" || detail.kind === "trend") {
+      if (
+        detail.kind === "sleep" ||
+        detail.kind === "day" ||
+        detail.kind === "trend"
+      ) {
         return new Intl.DateTimeFormat(
           "ru-RU",
           detail.kind === "trend"
@@ -261,9 +280,6 @@
     function inspect(t) {
       readout.replaceChildren();
       if (t == null) {
-        readout.append(
-          E("span", "muted", "Коснитесь графика, чтобы посмотреть измерения."),
-        );
         return;
       }
       readout.append(E("strong", "", formatTime(t)));
@@ -273,10 +289,19 @@
           choices = [s.points[i - 1], s.points[i]]
             .filter(Boolean)
             .sort((a, b) => Math.abs(a.x - t) - Math.abs(b.x - t)),
-          p = choices[0],
+          p = s.step
+            ? s.points[i]?.x === t
+              ? s.points[i]
+              : s.points[i - 1]
+            : choices[0],
           value =
-            p && Math.abs(p.x - t) <= gapById.get(s.id) / 2
-              ? number(p.y) + " " + s.unit + " (" + formatTime(p.x) + ")"
+            p && !p.break && Math.abs(p.x - t) <= gapById.get(s.id) / 2
+              ? (s.value_labels?.[p.y] || number(p.y)) +
+                " " +
+                s.unit +
+                " (" +
+                formatTime(p.x) +
+                ")"
               : "нет измерения";
         readout.append(E("span", "", s.name + ": " + value));
       }
@@ -284,18 +309,53 @@
     function schedule() {
       if (!raf) raf = requestAnimationFrame(draw);
     }
-    function draw() {
+    let plotKey = "";
+    const plots = new Map();
+    function plot(s) {
+      const key = range[0] + ":" + range[1] + ":" + rect.width;
+      if (key !== plotKey) {
+        plots.clear();
+        plotKey = key;
+      }
+      if (!plots.has(s.id))
+        plots.set(s.id, {
+          limits: s.value_labels
+            ? [0.5, 4.5]
+            : extent(s.points, range[0], range[1]),
+          points: sample(
+            s.points,
+            range[0],
+            range[1],
+            rect.width,
+            gapById.get(s.id),
+          ),
+        });
+      return plots.get(s.id);
+    }
+    function draw(timestamp) {
       raf = 0;
+      if (reveal < 1) {
+        if (revealStart === null) revealStart = timestamp;
+        reveal = Math.min(1, Math.max(0, (timestamp - revealStart) / 550));
+      }
       if (!root.isConnected) return;
       const w = Math.max(250, canvas.getBoundingClientRect().width),
         h = 290,
         dpr = Math.min(2, window.devicePixelRatio || 1);
-      canvas.width = Math.round(w * dpr);
-      canvas.height = Math.round(h * dpr);
+      if (canvas.width !== Math.round(w * dpr))
+        canvas.width = Math.round(w * dpr);
+      if (canvas.height !== Math.round(h * dpr))
+        canvas.height = Math.round(h * dpr);
       const ctx = canvas.getContext("2d");
-      ctx.scale(dpr, dpr);
+      ctx.setTransform(dpr, 0, 0, dpr, 0, 0);
       ctx.clearRect(0, 0, w, h);
-      rect = { left: 48, top: 18, width: Math.max(150, w - 98), height: 226 };
+      const categorical = series.some((s) => s.value_labels);
+      rect = {
+        left: categorical ? 92 : 48,
+        top: 18,
+        width: Math.max(100, w - (categorical ? 122 : 98)),
+        height: 226,
+      };
       const { left, top, width, height } = rect,
         x = (t) => left + ((t - range[0]) / (range[1] - range[0])) * width;
       ctx.font = "10px system-ui";
@@ -309,8 +369,9 @@
         ctx.lineTo(left + width, y);
         ctx.stroke();
       }
-      for (let i = 0; i <= 4; i++) {
-        const t = range[0] + ((range[1] - range[0]) * i) / 4;
+      const ticks = width < 300 ? 2 : 4;
+      for (let i = 0; i <= ticks; i++) {
+        const t = range[0] + ((range[1] - range[0]) * i) / ticks;
         ctx.textAlign = "center";
         ctx.fillText(formatTime(t), x(t), top + height + 23);
       }
@@ -321,7 +382,7 @@
       ctx.clip();
       for (const s of series) {
         if (!selected.has(s.id)) continue;
-        const limits = extent(s.points, range[0], range[1]);
+        const limits = plot(s).limits;
         if (!limits) continue;
         const y = (v) =>
           top + height - ((v - limits[0]) / (limits[1] - limits[0])) * height;
@@ -331,15 +392,14 @@
             axis % 6
           ];
         ctx.lineWidth = 1.6;
+        ctx.save();
         ctx.beginPath();
-        let drawing = false;
-        for (const p of sample(
-          s.points,
-          range[0],
-          range[1],
-          width,
-          gapById.get(s.id),
-        )) {
+        ctx.rect(left, top, width * (1 - Math.pow(1 - reveal, 3)), height);
+        ctx.clip();
+        ctx.beginPath();
+        let drawing = false,
+          previousY = null;
+        for (const p of plot(s).points) {
           if (p === null) {
             drawing = false;
             continue;
@@ -347,7 +407,11 @@
           if (!drawing) {
             ctx.moveTo(x(p.x), y(p.y));
             drawing = true;
-          } else ctx.lineTo(x(p.x), y(p.y));
+          } else {
+            if (s.step) ctx.lineTo(x(p.x), previousY);
+            ctx.lineTo(x(p.x), y(p.y));
+          }
+          previousY = y(p.y);
         }
         ctx.stroke();
         if (s.points.length === 1) {
@@ -357,6 +421,7 @@
           ctx.fillStyle = s.color;
           ctx.fill();
         }
+        ctx.restore();
         axis++;
       }
       if (hover != null && hover >= range[0] && hover <= range[1]) {
@@ -368,12 +433,6 @@
         ctx.stroke();
         ctx.setLineDash([]);
       }
-      if (drag?.type === "select") {
-        ctx.fillStyle = "#d5fa6628";
-        const a = Math.min(drag.x, drag.current),
-          b = Math.max(drag.x, drag.current);
-        ctx.fillRect(a, top, b - a, height);
-      }
       ctx.restore();
       axis = 0;
       for (const s of series) {
@@ -382,26 +441,68 @@
           scaleLabel.textContent = "";
           continue;
         }
-        const limits = extent(s.points, range[0], range[1]);
+        const limits = plot(s).limits;
         if (!limits) {
           scaleLabel.textContent = "Нет данных на участке";
           continue;
         }
         scaleLabel.textContent =
-          "Шкала " + number(limits[0]) + "–" + number(limits[1]);
+          "Ось Y · " +
+          s.name +
+          ": " +
+          number(limits[0]) +
+          "–" +
+          number(limits[1]) +
+          " " +
+          s.unit;
         if (axis < 2) {
           ctx.fillStyle = s.color;
           ctx.textAlign = axis === 0 ? "right" : "left";
           const ax = axis === 0 ? left - 6 : left + width + 6;
-          ctx.fillText(number(limits[1]), ax, top + 9);
-          ctx.fillText(number(limits[0]), ax, top + height);
+          if (s.value_labels) {
+            for (const [v, label] of Object.entries(s.value_labels))
+              ctx.fillText(
+                label,
+                ax,
+                top +
+                  height -
+                  ((Number(v) - limits[0]) / (limits[1] - limits[0])) * height,
+              );
+          } else
+            for (let tick = 0; tick <= 4; tick++) {
+              const value = limits[1] - ((limits[1] - limits[0]) * tick) / 4;
+              ctx.fillText(
+                number(value),
+                ax,
+                top + Math.max(9, (height * tick) / 4),
+              );
+            }
         }
         axis++;
       }
+      ctx.textAlign = "center";
+      ctx.fillStyle = "#a3b0b4";
+      ctx.fillText(
+        detail.kind === "activity"
+          ? "Время с начала записи · ЧЧ:ММ:СС"
+          : detail.kind === "trend"
+            ? "Дата · ДД.ММ"
+            : "Время суток · ЧЧ:ММ:СС",
+        left + width / 2,
+        h - 4,
+      );
       rangeLabel.textContent = `${formatTime(range[0])} — ${formatTime(range[1])} · участок ${clock(range[1] - range[0])}`;
       if (document.activeElement !== from) from.value = clock(range[0]);
       if (document.activeElement !== to) to.value = clock(range[1]);
+      if (reveal < 1) schedule();
       inspect(hover);
+      readout.classList.toggle("is-inspecting", hover != null);
+      if (hover != null)
+        readout.style.left =
+          Math.max(rect.left + 10, Math.min(w - 25, x(hover))) + "px";
+      if (hover != null)
+        readout.dataset.side =
+          (hover - range[0]) / (range[1] - range[0]) > 0.5 ? "left" : "right";
     }
     function coords(e) {
       const b = canvas.getBoundingClientRect();
@@ -435,14 +536,7 @@
           range: [...range],
           anchor: at((a.x + b.x) / 2),
         };
-        drag = null;
       } else if (pointers.size === 1) {
-        drag = {
-          type: mode === "pan" ? "pan" : "select",
-          x: p.x,
-          current: p.x,
-          range: [...range],
-        };
         hover = at(p.x);
       }
       schedule();
@@ -462,35 +556,17 @@
           pinch.anchor - span * ratio,
           pinch.anchor + span * (1 - ratio),
         );
-      } else if (pointers.size === 1 && drag) {
-        drag.current = p.x;
-        if (drag.type === "pan") {
-          const delta =
-            ((p.x - drag.x) / rect.width) * (drag.range[1] - drag.range[0]);
-          setRange(drag.range[0] - delta, drag.range[1] - delta);
-        }
       }
       schedule();
     });
     function up(e) {
-      if (
-        drag?.type === "select" &&
-        pointers.size === 1 &&
-        Math.abs(drag.current - drag.x) > 8
-      ) {
-        const a = at(Math.min(drag.x, drag.current), drag.range),
-          b = at(Math.max(drag.x, drag.current), drag.range);
-        setRange(a, b);
-      }
       pointers.delete(e.pointerId);
-      drag = null;
       pinch = null;
       schedule();
     }
     canvas.addEventListener("pointerup", up);
     canvas.addEventListener("pointercancel", (e) => {
       pointers.delete(e.pointerId);
-      drag = null;
       pinch = null;
       schedule();
     });

@@ -8,7 +8,7 @@
   const root=E('section','workout-route'),head=E('div','route-heading'),track=E('div','route-track'),info=E('div','route-info');
   head.append(E('strong','','Ваш маршрут тренировки'),E('span','muted','Нажмите на участок'));
   root.append(head,E('p','note','Цвет — тип этапа. Схема показывает порядок, а не географическую дистанцию.'));
-  track.append(E('span','route-runner',workout.sport==='cycling'?'🚴':workout.sport==='swimming'?'🏊':'🏃'));
+  track.append(E('span','route-runner',workout.sport==='training'?'🏋️':workout.sport==='cycling'?'🚴':workout.sport==='swimming'?'🏊':'🏃'));
   const buttons=[];
   const detail=s=>s.kind==='repeat'?`Повторить: ${options.durationText(s.repeat)}`:`${options.durationText(s.duration)} · ${options.targetText(s.target)}`;
   function select(s){for(const [model,b]of buttons)b.setAttribute('aria-pressed',String(s===model));info.replaceChildren(E('strong','',s.name||names[s.kind]),E('p','',detail(s)));if(s.notes)info.append(E('p','note',s.notes));if(options.onSelect)options.onSelect(s);}

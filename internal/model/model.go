@@ -29,6 +29,9 @@ type Activity struct {
 	MaxHR     *float64 `json:"max_hr"`
 }
 type Plan struct {
+	Kind                string   `json:"kind,omitempty"`
+	CoachID             string   `json:"coach_id,omitempty"`
+	AssignmentID        int64    `json:"assignment_id,omitempty"`
 	Completed           bool     `json:"completed,omitempty"`
 	CompletedActivityID string   `json:"completed_activity_id,omitempty"`
 	Time                string   `json:"time,omitempty"`

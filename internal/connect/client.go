@@ -16,6 +16,7 @@ import (
 var bridge string
 
 type Result struct {
+	Sleep      json.RawMessage `json:"sleep,omitempty"`
 	Deleted    bool            `json:"deleted,omitempty"`
 	Tokens     string          `json:"tokens,omitempty"`
 	MFA        json.RawMessage `json:"mfa,omitempty"`

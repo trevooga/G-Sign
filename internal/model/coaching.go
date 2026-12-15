@@ -1,0 +1,45 @@
+package model
+
+// Profile is populated only from verified Telegram initData. PublicID is an
+// opaque, shareable identifier, never an authorization credential.
+type Profile struct {
+	UserID   int64  `json:"-"`
+	PublicID string `json:"id"`
+	Username string `json:"username"`
+	Name     string `json:"name"`
+	Avatar   string `json:"avatar,omitempty"`
+	Trainer  bool   `json:"trainer"`
+}
+type Relationship struct {
+	ID        int64   `json:"id"`
+	CoachID   int64   `json:"-"`
+	AthleteID int64   `json:"-"`
+	Status    string  `json:"status"`
+	Coach     Profile `json:"coach"`
+	Athlete   Profile `json:"athlete"`
+}
+type AssignmentDelivery struct {
+	QueuedAt string `json:"queued_at,omitempty"`
+	Error    string `json:"error,omitempty"`
+}
+type Assignment struct {
+	ClientState     string             `json:"client_state,omitempty"`
+	ClientChange    string             `json:"client_change,omitempty"`
+	ClientChangedAt string             `json:"client_changed_at,omitempty"`
+	Completed       bool               `json:"completed,omitempty"`
+	Delivery        AssignmentDelivery `json:"delivery"`
+	ID              int64              `json:"id"`
+	RelationID      int64              `json:"relation_id"`
+	SenderID        int64              `json:"-"`
+	FromCoach       bool               `json:"from_coach"`
+	Status          string             `json:"status"`
+	Plan            Plan               `json:"plan"`
+	PlanID          int64              `json:"plan_id,omitempty"`
+	ReplacesPlanID  int64              `json:"replaces_plan_id,omitempty"`
+	Created         string             `json:"created"`
+}
+type Feedback struct {
+	ActivityID string `json:"activity_id"`
+	Comment    string `json:"comment"`
+	Effort     int    `json:"effort"`
+}

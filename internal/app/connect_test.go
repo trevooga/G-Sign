@@ -184,3 +184,58 @@ func TestOrphanPublicationRemainsDeletableAndAccountBound(t *testing.T) {
 		t.Fatal("deleted reference remained", e)
 	}
 }
+
+func TestLastWatchIsAccountScopedAndNeverGuessedFromMultipleDevices(t *testing.T) {
+	a := connectApp(t)
+	a.saveConnect(connectSession{Tokens: "A", Account: "A"})
+	p := model.Plan{Date: "2026-12-20", Title: "Test", Workout: &model.Workout{Sport: "running", Steps: []model.WorkoutStep{{Kind: "active", Duration: model.Criterion{Type: "time", Value: 300}, Target: model.Target{Type: "open"}}}}}
+	id, _ := a.Store.AddPlan(p)
+	queued := []string{}
+	devices := []connect.Device{{ID: "1"}, {ID: "2"}}
+	a.Connect = bridgeFunc(func(_ context.Context, m map[string]any) (connect.Result, error) {
+		switch m["action"] {
+		case "devices":
+			return connect.Result{Devices: devices}, nil
+		case "publish":
+			return connect.Result{WorkoutID: 111}, nil
+		case "schedule":
+			return connect.Result{ScheduleID: 222}, nil
+		case "queue":
+			queued = append(queued, m["device_id"].(string))
+			return connect.Result{Queued: true}, nil
+		}
+		return connect.Result{}, errors.New("unexpected action")
+	})
+	if _, e := a.DeliverPlan(context.Background(), id, ""); e == nil {
+		t.Fatal("guessed a watch with no history")
+	}
+	if len(queued) != 0 {
+		t.Fatal("unexpected queue")
+	}
+	if _, e := a.DeliverPlan(context.Background(), id, "2"); e != nil {
+		t.Fatal(e)
+	}
+	if _, e := a.DeliverPlan(context.Background(), id, ""); e != nil {
+		t.Fatal(e)
+	}
+	if len(queued) != 2 || queued[1] != "2" {
+		t.Fatal("last device not reused", queued)
+	}
+	a.Store.Delete(lastDeviceKey("A"))
+	if _, e := a.DeliverPlan(context.Background(), id, ""); e != nil {
+		t.Fatal("legacy last watch recovery failed", e)
+	}
+	a.saveConnect(connectSession{Tokens: "B", Account: "B"})
+	if _, e := a.DeliverPlan(context.Background(), id, ""); e == nil {
+		t.Fatal("last watch leaked across Garmin accounts")
+	}
+	a.saveConnect(connectSession{Tokens: "A", Account: "A"})
+	devices = []connect.Device{{ID: "1"}}
+	if _, e := a.DeliverPlan(context.Background(), id, ""); e == nil {
+		t.Fatal("removed watch silently replaced")
+	}
+	a.saveConnect(connectSession{Tokens: "B", Account: "B"})
+	if _, e := a.DeliverPlan(context.Background(), id, ""); e != nil {
+		t.Fatal("sole device fallback failed", e)
+	}
+}

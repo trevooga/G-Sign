@@ -21,6 +21,9 @@ func validNumber(v float64, min, max float64) bool {
 	return !math.IsNaN(v) && !math.IsInf(v, 0) && v >= min && v <= max
 }
 func ValidatePlan(p model.Plan) error {
+	if p.Kind != "" && p.Kind != "workout" && p.Kind != "race" {
+		return errors.New("Неизвестный тип события")
+	}
 	if _, e := time.Parse(time.DateOnly, p.Date); e != nil {
 		return errors.New("Укажите дату тренировки")
 	}
@@ -64,6 +67,9 @@ func ValidatePlan(p model.Plan) error {
 			}
 			if utf8.RuneCountInString(s.Name) > 80 || utf8.RuneCountInString(s.Notes) > 500 {
 				return 0, errors.New("Название шага: до 80 символов; заметки: до 500")
+			}
+			if !validNumber(s.WeightKG, 0, 1000) || s.Effort < 0 || s.Effort > 10 || utf8.RuneCountInString(s.Tempo) > 40 || strings.ContainsAny(s.Tempo, "\r\n") {
+				return 0, errors.New("Вес: 0–1000 кг; усилие RPE: 1–10; темп повторения: до 40 символов в одну строку")
 			}
 			if s.Kind == "repeat" {
 				if !criterion(s.Repeat, true) {
@@ -196,6 +202,26 @@ func target(t model.Target) (typedef.WktStepTarget, uint32, uint32, uint32) {
 		return typedef.WktStepTargetOpen, 0, 0, 0
 	}
 }
+
+// StepNotes adapts app-specific coaching cues to portable instructions. They
+// remain separate structured fields locally; devices display them as text.
+func StepNotes(s model.WorkoutStep) string {
+	parts := []string{}
+	if s.WeightKG > 0 {
+		parts = append(parts, fmt.Sprintf("Вес: %g кг", s.WeightKG))
+	}
+	if s.Effort > 0 {
+		parts = append(parts, fmt.Sprintf("RPE: %d/10", s.Effort))
+	}
+	if strings.TrimSpace(s.Tempo) != "" {
+		parts = append(parts, "Темп повторения: "+s.Tempo)
+	}
+	if s.Notes != "" {
+		parts = append(parts, s.Notes)
+	}
+	return strings.Join(parts, " · ")
+}
+
 func short(s string, n int) string {
 	for len(s) > n {
 		_, size := utf8.DecodeLastRuneInString(s)
@@ -221,6 +247,9 @@ func Encode(p model.Plan) ([]byte, error) {
 	f.FileId.TimeCreated = time.Now().UTC()
 	f.Workout = mesgdef.NewWorkout(nil)
 	f.Workout.Sport = typedef.SportFromString(p.Workout.Sport)
+	if p.Workout.Sport == "swimming" {
+		f.Workout.SubSport = typedef.SubSportLapSwimming
+	}
 	f.Workout.WktName = short(p.Title, 64)
 	f.Workout.WktDescription = short(p.Notes, 500)
 	if p.Workout.PoolLength > 0 {
@@ -270,7 +299,7 @@ func Encode(p model.Plan) ([]byte, error) {
 			m := mesgdef.NewWorkoutStep(nil)
 			m.MessageIndex = typedef.MessageIndex(len(f.WorkoutSteps))
 			m.WktStepName = short(s.Name, 64)
-			m.Notes = short(s.Notes, 500)
+			m.Notes = short(StepNotes(s), 500)
 			m.DurationType, m.DurationValue = condition(s.Duration)
 			m.TargetType, m.TargetValue, m.CustomTargetValueLow, m.CustomTargetValueHigh = target(s.Target)
 			m.Intensity = map[string]typedef.Intensity{"active": 0, "rest": 1, "warmup": 2, "cooldown": 3, "recovery": 4, "interval": 5}[s.Kind]

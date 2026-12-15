@@ -18,13 +18,14 @@ var ErrAccess = errors.New("Доступ запрещён")
 // Hub owns one isolated application/database per authenticated Telegram user.
 // The legacy owner's database and encryption key stay at their original paths.
 type Hub struct {
-	Root      *App
-	mu        sync.Mutex
-	entries   map[int64]*tenant
-	max       int
-	closed    bool
-	syncSlots chan struct{}
-	runner    connect.Runner
+	CoachingMu sync.RWMutex
+	Root       *App
+	mu         sync.Mutex
+	entries    map[int64]*tenant
+	max        int
+	closed     bool
+	syncSlots  chan struct{}
+	runner     connect.Runner
 }
 type tenant struct {
 	app  *App
@@ -35,6 +36,7 @@ type tenant struct {
 func NewHub(root *App) (*Hub, error) {
 	h := &Hub{Root: root, entries: map[int64]*tenant{}, max: 32, syncSlots: make(chan struct{}, 2)}
 	h.runner = &connect.Limited{Runner: root.Connect, Slots: make(chan struct{}, 2)}
+	root.Hub = h
 	root.Connect = h.runner
 	root.syncSlots = h.syncSlots
 	if e := root.Store.RegisterUser(root.Config.Owner); e != nil {
@@ -91,6 +93,7 @@ func (h *Hub) Acquire(id int64) (*App, func(), error) {
 		if e != nil {
 			return nil, nil, e
 		}
+		a.Hub = h
 		a.Connect = h.runner
 		a.syncSlots = h.syncSlots
 		if e = h.Root.Store.RegisterUser(id); e != nil {

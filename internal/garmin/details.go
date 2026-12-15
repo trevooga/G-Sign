@@ -231,3 +231,28 @@ func (c *Client) SleepDetail(ctx context.Context, key, date string, loc *time.Lo
 
 // Numeric identifiers are checked before being placed into an upstream URL.
 func ValidActivityID(id string) bool { n, e := strconv.ParseUint(id, 10, 64); return e == nil && n > 0 }
+
+func (c *Client) DayDetail(ctx context.Context, key, date string, loc *time.Location) (model.Detail, error) {
+	start, e := time.ParseInLocation(time.DateOnly, date, loc)
+	if e != nil {
+		return model.Detail{}, e
+	}
+	end := start.AddDate(0, 0, 1)
+	d := model.Detail{Kind: "day", Title: "ЧСС за день · " + date, Start: start.Unix(), Duration: end.Sub(start).Seconds(), Series: []model.Series{}, Notes: []string{"Время суток в вашем часовом поясе. Пропущенные измерения не заменяются нулём."}, FetchedAt: time.Now().Unix()}
+	e = c.withToken(ctx, key, func() error {
+		var hr struct {
+			Values [][]json.RawMessage `json:"heartRateValues"`
+		}
+		if e := c.get(ctx, "/wellness-service/wellness/dailyHeartRate?date="+url.QueryEscape(date), &hr); e != nil {
+			return e
+		}
+		s := model.Series{ID: "heart_rate", Name: "ЧСС", Unit: "уд/мин", Color: "#ff958d"}
+		appendRows(&s, hr.Values, 0, 1, start, end, 1, 255)
+		sort.Slice(s.Points, func(i, j int) bool { return s.Points[i].X < s.Points[j].X })
+		if len(s.Points) > 0 {
+			d.Series = append(d.Series, s)
+		}
+		return nil
+	})
+	return d, e
+}
