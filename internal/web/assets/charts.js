@@ -544,6 +544,7 @@
     canvas.addEventListener("pointermove", (e) => {
       if (!rect) return;
       const p = coords(e);
+      if (e.pointerType === "touch" && !pointers.has(e.pointerId)) return;
       hover = at(p.x);
       if (pointers.has(e.pointerId)) pointers.set(e.pointerId, p);
       if (pointers.size === 2 && pinch) {
@@ -562,12 +563,15 @@
     function up(e) {
       pointers.delete(e.pointerId);
       pinch = null;
+      hover = null;
       schedule();
     }
     canvas.addEventListener("pointerup", up);
+    canvas.addEventListener("pointerleave", () => { hover = null; schedule(); });
     canvas.addEventListener("pointercancel", (e) => {
       pointers.delete(e.pointerId);
       pinch = null;
+      hover = null;
       schedule();
     });
     canvas.addEventListener(

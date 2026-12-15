@@ -177,6 +177,7 @@
         controls = E("div", "heatmap-controls");
       cells.classList.add("heatmap-fit");
       cells.setAttribute("aria-label", "Календарь шагов");
+      cells.setAttribute("preserveAspectRatio", "none");
       tooltip.setAttribute("role", "tooltip");
       tooltip.hidden = true;
       view.append(cells, tooltip);
@@ -270,6 +271,7 @@
         view.addEventListener(event, (e) => {
           pointers.delete(e.pointerId);
           pinch = null;
+          tooltip.hidden = true;
         });
       view.addEventListener("pointerleave", () => (tooltip.hidden = true));
       function draw(ds, year) {
@@ -474,13 +476,15 @@
                 timeZone: "UTC",
               }).format(anchor)
             : iso(from) + " — " + iso(to);
-      notice(body, "Загружаем календарь…");
+      if (!body.children.length) notice(body, "Загружаем календарь…");
+      body.setAttribute("aria-busy", "true");
       try {
         const result = await o.api(
           "calendar?from=" + iso(from) + "&to=" + iso(to),
         );
         if (request !== version || !box.isConnected) return;
         body.replaceChildren();
+        body.setAttribute("aria-busy", "false");
         const byDate = new Map();
         for (const p of result.plans) {
           const list = byDate.get(p.date) || [];
@@ -539,7 +543,7 @@
             { opacity: 0, transform: "translateX(10px)" },
             { opacity: 1, transform: "translateX(0)" },
           ],
-          { duration: 220, easing: "ease-out" },
+          { duration: 280, easing: "cubic-bezier(.2,.8,.2,1)" },
         );
       } catch (e) {
         if (request === version)

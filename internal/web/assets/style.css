@@ -2165,3 +2165,24 @@ button.dialog-close::after {
 .workout-step > summary::-webkit-details-marker {
   display: none;
 }
+
+.heatmap-fit { height: clamp(140px, 30vw, 220px); }
+.effort-rating { border: 0; padding: 0; margin: 12px 0; min-width: 0; }
+.effort-rating legend { color: var(--muted); margin-bottom: 10px; }
+.effort-choices { display: flex; flex-wrap: wrap; gap: 8px; }
+.effort-choice {
+  width: 40px; height: 40px; padding: 0; border-radius: 50%;
+  color: white; background: hsl(var(--effort-hue) 65% 32%);
+  border: 2px solid transparent;
+}
+.effort-choice[aria-pressed="true"] { border-color: white; box-shadow: 0 0 0 3px #ffffff30; }
+.calendar-swipe { min-height: 160px; }
+.fab-symbol { transition: transform 280ms cubic-bezier(.2,.8,.2,1); }
+.fab-wrap.is-open .fab { transform: none; }
+.fab-wrap.is-open .fab-symbol { transform: rotate(45deg); }
+.fab { animation: fab-glow 2.8s ease-in-out infinite; }
+@keyframes fab-glow {
+  0%, 100% { box-shadow: 0 0 12px #d5fa6630; }
+  50% { box-shadow: 0 0 24px #d5fa6670; }
+}
+@media (prefers-reduced-motion: reduce) { .fab { animation: none; } }

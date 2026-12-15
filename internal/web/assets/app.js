@@ -651,18 +651,26 @@ function openActivity(a, detailPath, readOnly = false) {
         "feedback-comment",
         "textarea",
       ),
-      effort = labelInput(
-        feedback,
-        "Нагрузка · 1 очень легко, 10 максимально тяжело",
-        "feedback-effort",
-        "number",
-        5,
-      ),
+      rating = el("fieldset", "effort-rating"),
       save = el("button", "primary", "Сохранить отзыв");
+    let selectedEffort = 5;
+    rating.append(el("legend", "", "Нагрузка · от лёгкой до максимальной"));
+    const choices = el("div", "effort-choices");
+    function selectEffort(value) {
+      selectedEffort = value;
+      choices.querySelectorAll("button").forEach((b, i) => b.setAttribute("aria-pressed", String(i + 1 === value)));
+    }
+    for (let n = 1; n <= 10; n++) {
+      const b = el("button", "effort-choice", String(n));
+      b.type = "button";
+      b.style.setProperty("--effort-hue", String(220 - (n - 1) * 220 / 9));
+      b.addEventListener("click", () => selectEffort(n));
+      choices.append(b);
+    }
+    rating.append(choices);
+    feedback.append(rating);
+    selectEffort(5);
     comment.maxLength = 2000;
-    effort.min = 1;
-    effort.max = 10;
-    effort.required = true;
     save.type = "submit";
     feedback.append(save);
     dialog.append(feedback);
@@ -672,7 +680,7 @@ function openActivity(a, detailPath, readOnly = false) {
         const f = items.find((f) => f.activity_id === a.id);
         if (f) {
           comment.value = f.comment;
-          effort.value = f.effort;
+          selectEffort(f.effort);
         }
         save.disabled = false;
       })
@@ -688,7 +696,7 @@ function openActivity(a, detailPath, readOnly = false) {
           {
             activity_id: a.id,
             comment: comment.value,
-            effort: Number(effort.value),
+            effort: selectedEffort,
           },
         );
         save.textContent = "Отзыв сохранён";
