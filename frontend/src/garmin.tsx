@@ -108,8 +108,8 @@ function ConnectAccount({ initial, demo, revision, change }: { initial: ConnectS
   </Card>;
 }
 
-export function WatchDelivery({ plan, onPublished }: { plan: Plan; onPublished: Change }) {
-  const [open, setOpen] = useState(false);
+export function WatchDelivery({ plan, onPublished, initiallyOpen = false }: { plan: Plan; onPublished: Change; initiallyOpen?: boolean }) {
+  const [open, setOpen] = useState(initiallyOpen);
   const [notice, setNotice] = useState('');
   const devices = useResource<{ id: string; name: string }[] | null>(open ? 'connect/devices' : undefined);
   if (!open) return <div><Button onClick={() => setOpen(true)}>Выбрать часы</Button></div>;

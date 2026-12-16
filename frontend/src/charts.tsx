@@ -5,14 +5,16 @@ import { LineChart, BarChart } from 'echarts/charts';
 import { GridComponent } from 'echarts/components';
 import { CanvasRenderer } from 'echarts/renderers';
 import { useReducedMotion } from 'motion/react';
+import { Maximize, Minus, Plus } from 'lucide-react';
 import type { Detail, GeoPoint, Series } from './api';
-import { measurementAt, plotPoints, visiblePoints } from './chart-data';
+import { measurementAt, plotPoints, visiblePoints, windowRange } from './chart-data';
 import { clock, dateText, fmt } from './format';
 import { Button, Card, Empty, Row } from './ui';
 
 echarts.use([LineChart, BarChart, GridComponent, CanvasRenderer]);
 
-// Светлая палитра — спокойные зелёные, бирюзовые и ягодные оттенки на светлом поле.
+// Светлая — прежняя спокойная зелёная гамма; тёмная — строгая графитовая:
+// приглушённые серо-зелёные/голубые/розовые ряда и один салатовый акцент.
 const palette = {
   light: {
     ink: '#4e645b',
@@ -21,18 +23,24 @@ const palette = {
     series: ['#4f7a24', '#1d8f8b', '#b85c68', '#4c78c9', '#a86a1f', '#7a65bd'],
     bar: '#b7cda2',
     barActive: '#4f7a24',
+    band: 'rgba(79,122,36,.1)',
   },
   dark: {
-    ink: '#bebcd3',
-    axis: '#4c4966',
-    grid: '#36334d',
-    series: ['#b2a1ff', '#62dbc0', '#ff9bac', '#8cc8ff', '#f7be76', '#f2a9fa'],
-    bar: '#8470bf',
-    barActive: '#c3b4ff',
+    ink: '#93a097',
+    axis: 'rgba(255,255,255,.16)',
+    grid: 'rgba(255,255,255,.08)',
+    series: ['#a5c45a', '#7f9aa3', '#b08c94', '#8799b3', '#a99c7c', '#9a8fae'],
+    bar: '#4a5a50',
+    barActive: '#a5c45a',
+    band: 'rgba(165,196,90,.13)',
   },
 };
 
 const clamp = (value: number, min: number, max: number) => Math.max(min, Math.min(max, value));
+const shortDate = (date: string) => `${date.slice(8)}.${date.slice(5, 7)}`;
+
+type Pointers = Map<number, { x: number; y: number }>;
+type PinchGesture = { range: [number, number]; midpoint: number; distance: number; left: number; width: number };
 
 // Краткое удержание последнего значения, чтобы подсказка успела плавно растаять
 // после отпускания, а затем её содержимое очищалось.
@@ -77,7 +85,7 @@ function ChartTip({ anchor, plotRef, light, children }: {
     let top = anchor.y - size.height - gap;
     if (top < pad) top = anchor.y + gap + 6;
     top = clamp(top, pad, Math.max(pad, height - size.height - pad));
-    // Если после прижатия к краю подсказка всё же накрыла бы точку/палец — сдвигаем вбок.
+    // Если после прижатия к краю подсказка всё ещё накрыла бы точку/палец — сдвигаем вбок.
     if (left <= anchor.x && anchor.x <= left + size.width && top <= anchor.y && anchor.y <= top + size.height) {
       if (anchor.x + gap + size.width <= width - pad) left = anchor.x + gap;
       else if (anchor.x - gap - size.width >= pad) left = anchor.x - gap - size.width;
@@ -89,26 +97,60 @@ function ChartTip({ anchor, plotRef, light, children }: {
     data-tone={light ? 'light' : 'dark'} aria-hidden={anchor ? undefined : true}>{children}</div>;
 }
 
+function ZoomControls({ light, label, canZoomIn, canZoomOut, zoomIn, zoomOut, reset, resetDisabled }: {
+  light: boolean; label: string; canZoomIn: boolean; canZoomOut: boolean;
+  zoomIn: () => void; zoomOut: () => void; reset: () => void; resetDisabled: boolean;
+}) {
+  return <div className="chart-zoom-controls" role="group" aria-label="Масштаб графика">
+    <span className="chart-range-label" data-testid="chart-range-label">{label}</span>
+    <Button className="icon-button" data-testid="chart-zoom-in" aria-label="Приблизить" title="Приблизить"
+      disabled={!canZoomIn} onClick={zoomIn}><Plus size={18} /></Button>
+    <Button className="icon-button" data-testid="chart-zoom-out" aria-label="Отдалить" title="Отдалить"
+      disabled={!canZoomOut} onClick={zoomOut}><Minus size={18} /></Button>
+    <Button className="icon-button" data-testid="chart-zoom-reset" aria-label="Показать весь график" title="Показать весь график"
+      disabled={resetDisabled} onClick={reset}><Maximize size={17} /></Button>
+  </div>;
+}
+
 export function Timeline({ detail, timezone, light = false }: { detail: Detail; timezone: string; light?: boolean }) {
   const reduced = useReducedMotion();
   const tone = palette[light ? 'light' : 'dark'];
   const plotRef = useRef<HTMLDivElement>(null);
+  const pointers = useRef<Pointers>(new Map());
   const pointer = useRef<number | null>(null);
+  const gesture = useRef<PinchGesture | null>(null);
   const [active, setActive] = useState<{ x: number; px: number; py: number; mode: 'pointer' | 'keyboard' } | null>(null);
   const shown = useHeld(active);
   const series = useMemo(() => (detail.series ?? []).filter(s => s.points?.length)
     .map((s, index) => ({ ...s, color: tone.series[index % tone.series.length], data: plotPoints(s, detail.kind) })), [detail, light]);
   const total = Math.max(1, detail.duration, ...series.map(s => s.data.at(-1)?.[0] ?? 0));
+  const [range, setRange] = useState<[number, number]>([0, total]);
   const [selected, setSelected] = useState(() => series.slice(0, 2).map(s => s.id));
-  useEffect(() => {
+  useLayoutEffect(() => {
     const ids = series.map(s => s.id);
     setSelected(current => current.length && current.every(id => ids.includes(id)) ? current : ids.slice(0, 2));
   }, [series]);
+  const detailRef = useRef(detail);
+  const totalRef = useRef(total);
+  useLayoutEffect(() => {
+    if (detailRef.current === detail && totalRef.current === total) return;
+    detailRef.current = detail;
+    totalRef.current = total;
+    setRange([0, total]);
+    setActive(null);
+  }, [detail, total]);
   const visible = useMemo(() => series.filter(s => selected.includes(s.id)).map(s => ({
-    ...s, plot: visiblePoints(s.data, [0, total], s.step),
-  })), [series, selected, total]);
+    ...s, plot: visiblePoints(s.data, range, s.step),
+  })), [series, selected, range]);
   const leftPad = visible[0]?.value_labels ? 84 : 56;
   const rightPad = visible.length > 1 ? 56 : 18;
+  const span = Math.max(1e-6, range[1] - range[0]);
+  // У дневных трендов нет смысла приближаться ниже пары суток — иначе график пустеет.
+  const minSpan = Math.min(total, detail.kind === 'trend' ? 2 * 86400 : 5);
+  const fitSpan = (desired: number) => Math.min(total, Math.max(minSpan, desired));
+  const isFull = range[0] <= 1e-6 && range[1] >= total - 1e-6;
+  const canZoomIn = span > minSpan + 1e-6;
+  const canZoomOut = !isFull;
   const dateFormat = useMemo(() => new Intl.DateTimeFormat('ru-RU', detail.kind === 'trend'
     ? { day: '2-digit', month: '2-digit', timeZone: 'UTC' }
     : { hour: '2-digit', minute: '2-digit', timeZone: timezone }), [detail.kind, timezone]);
@@ -116,80 +158,146 @@ export function Timeline({ detail, timezone, light = false }: { detail: Detail; 
     ? { day: '2-digit', month: '2-digit', timeZone: 'UTC' }
     : detail.kind === 'activity' ? { hour: '2-digit', minute: '2-digit', timeZone: timezone }
       : { day: '2-digit', month: '2-digit', hour: '2-digit', minute: '2-digit', timeZone: timezone }), [detail.kind, timezone]);
+  const xLabel = useMemo(() => (x: number) => detail.kind === 'activity' || !detail.start
+    ? clock(x) : dateFormat.format(new Date((detail.start + x) * 1000)), [detail.kind, detail.start, dateFormat]);
   const tipLabel = (x: number) => detail.kind === 'activity' || !detail.start ? clock(x) : tipFormat.format(new Date((detail.start + x) * 1000));
 
-  const option = useMemo(() => {
-    const xLabel = (x: number) => detail.kind === 'activity' || !detail.start ? clock(x) : dateFormat.format(new Date((detail.start + x) * 1000));
-    return {
-      animation: !reduced, animationDuration: 300, animationDurationUpdate: 0,
-      grid: { left: leftPad, right: rightPad, top: 16, bottom: 30 },
-      xAxis: { type: 'value', min: 0, max: total, splitNumber: 4,
-        axisLabel: { color: tone.ink, formatter: xLabel, hideOverlap: true, margin: 10 },
-        axisTick: { show: false }, splitLine: { show: false }, axisLine: { lineStyle: { color: tone.axis } } },
-      yAxis: visible.map((s, i) => ({
-        type: 'value', show: i < 2, position: i === 0 ? 'left' : 'right', scale: true, splitNumber: 4, minInterval: s.value_labels ? 1 : 0,
-        min: s.value_labels ? Math.min(...Object.keys(s.value_labels).map(Number)) : undefined,
-        max: s.value_labels ? Math.max(...Object.keys(s.value_labels).map(Number)) : undefined,
-        axisLabel: { color: s.color, formatter: (v: number) => s.value_labels ? s.value_labels[v] ?? '' : fmt(v, 2), margin: 8 },
-        axisLine: { show: false }, axisTick: { show: false },
-        interval: s.value_labels ? 1 : undefined,
-        splitLine: { show: i === 0, lineStyle: { color: tone.grid } },
-      })),
-      series: visible.map((s, i) => ({ id: s.id, name: s.name, type: 'line', yAxisIndex: i,
-        data: s.plot, step: s.step ? 'end' : false, connectNulls: false, showSymbol: !s.step && s.plot.length < 36,
-        symbolSize: 5, color: s.color, lineStyle: { width: 2 }, clip: true,
-        areaStyle: i === 0 && !s.step ? { opacity: light ? .1 : .09 } : undefined,
-        silent: true, emphasis: { disabled: true }, z: 2,
-      })),
-    };
-  }, [visible, total, reduced, light, leftPad, rightPad, detail.kind, detail.start, dateFormat, tone]);
+  const option = useMemo(() => ({
+    animation: !reduced, animationDuration: 300, animationDurationUpdate: 0,
+    grid: { left: leftPad, right: rightPad, top: 16, bottom: 30 },
+    xAxis: { type: 'value', min: range[0], max: range[1], splitNumber: 4,
+      axisLabel: { color: tone.ink, formatter: xLabel, hideOverlap: true, margin: 10 },
+      axisTick: { show: false }, splitLine: { show: false }, axisLine: { lineStyle: { color: tone.axis } } },
+    yAxis: visible.map((s, i) => ({
+      type: 'value', show: i < 2, position: i === 0 ? 'left' : 'right', scale: true, splitNumber: 4, minInterval: s.value_labels ? 1 : 0,
+      min: s.value_labels ? Math.min(...Object.keys(s.value_labels).map(Number)) : undefined,
+      max: s.value_labels ? Math.max(...Object.keys(s.value_labels).map(Number)) : undefined,
+      axisLabel: { color: tone.ink, formatter: (v: number) => s.value_labels ? s.value_labels[v] ?? '' : fmt(v, 2), margin: 8 },
+      axisLine: { show: false }, axisTick: { show: false },
+      interval: s.value_labels ? 1 : undefined,
+      splitLine: { show: i === 0, lineStyle: { color: tone.grid } },
+    })),
+    series: visible.map((s, i) => ({ id: s.id, name: s.name, type: 'line', yAxisIndex: i,
+      data: s.plot, step: s.step ? 'end' : false, connectNulls: false, showSymbol: !s.step && s.plot.length < 36,
+      symbolSize: 5, color: s.color, lineStyle: { width: i === 0 ? 2.2 : 2 }, clip: true,
+      areaStyle: i === 0 && !s.step ? { opacity: light ? .1 : .13 } : undefined,
+      silent: true, emphasis: { disabled: true }, z: 2,
+    })),
+  }), [visible, range, reduced, light, leftPad, rightPad, dateFormat, tone, xLabel]);
+
+  const zoomBy = (factor: number) => {
+    setActive(null);
+    setRange(([start, end]) => {
+      const size = fitSpan((end - start) * factor);
+      const center = (start + end) / 2;
+      return windowRange(center - size / 2, size, total);
+    });
+  };
+  const resetZoom = () => { setActive(null); setRange([0, total]); };
 
   const scrubAt = (event: PointerEvent<HTMLDivElement>) => {
     const rect = event.currentTarget.getBoundingClientRect();
     const track = Math.max(1, rect.width - leftPad - rightPad);
     const ratio = clamp((event.clientX - rect.left - leftPad) / track, 0, 1);
-    return { x: ratio * total, px: clamp(event.clientX - rect.left, 0, rect.width),
+    return { x: range[0] + ratio * span, px: clamp(event.clientX - rect.left, 0, rect.width),
       py: clamp(event.clientY - rect.top, 0, rect.height), mode: 'pointer' as const };
   };
-  const endPointer = (event: PointerEvent<HTMLDivElement>, releaseCapture: boolean) => {
-    if (pointer.current !== event.pointerId) return;
-    pointer.current = null;
-    if (releaseCapture && event.currentTarget.hasPointerCapture?.(event.pointerId)) {
-      try { event.currentTarget.releasePointerCapture(event.pointerId); } catch { /* pointer already released */ }
-    }
+  const finishPointer = (event: PointerEvent<HTMLDivElement>, releaseCapture: boolean) => {
+    const id = event.pointerId;
+    if (!pointers.current.delete(id)) return;
+    if (pointers.current.size < 2) gesture.current = null;
+    if (pointer.current === id) pointer.current = null;
     setActive(null);
+    if (releaseCapture && event.currentTarget.hasPointerCapture?.(id)) {
+      try { event.currentTarget.releasePointerCapture(id); } catch { /* pointer already released */ }
+    }
   };
+  const applyPinch = (event: PointerEvent<HTMLDivElement>) => {
+    const g = gesture.current;
+    const [a, b] = [...pointers.current.values()];
+    if (!g || !a || !b) return;
+    const midpoint = (a.x + b.x) / 2;
+    const distance = Math.max(10, Math.abs(a.x - b.x));
+    const originalSpan = g.range[1] - g.range[0];
+    const size = fitSpan(originalSpan * g.distance / distance);
+    const originalRatio = clamp((g.midpoint - g.left) / g.width, 0, 1);
+    const anchor = g.range[0] + originalRatio * originalSpan;
+    setActive(null);
+    setRange(windowRange(anchor - clamp((midpoint - g.left) / g.width, 0, 1) * size, size, total));
+  };
+
+  // Ctrl/⌘ + колесо (в т.ч. pinch-жест тачпада) масштабирует вокруг курсора.
+  // Обычное колесо не перехватываем — вертикальный скролл страницы остаётся рабочим.
+  const hasPlot = visible.length > 0;
   useEffect(() => {
-    const cancel = () => { pointer.current = null; setActive(null); };
+    const node = plotRef.current;
+    if (!node || !hasPlot) return;
+    const onWheel = (event: WheelEvent) => {
+      if (!event.ctrlKey && !event.metaKey) return;
+      event.preventDefault();
+      const rect = node.getBoundingClientRect();
+      const track = Math.max(1, rect.width - leftPad - rightPad);
+      const ratio = clamp((event.clientX - rect.left - leftPad) / track, 0, 1);
+      const factor = Math.exp(clamp(event.deltaY, -120, 120) * 0.006);
+      setActive(null);
+      setRange(([start, end]) => {
+        const size = fitSpan((end - start) * factor);
+        const anchor = start + ratio * (end - start);
+        return windowRange(anchor - ratio * size, size, total);
+      });
+    };
+    node.addEventListener('wheel', onWheel, { passive: false });
+    return () => node.removeEventListener('wheel', onWheel);
+  }, [hasPlot, leftPad, rightPad, total, minSpan]);
+  useEffect(() => {
+    const cancel = () => { pointers.current.clear(); pointer.current = null; gesture.current = null; setActive(null); };
     window.addEventListener('blur', cancel);
     return () => window.removeEventListener('blur', cancel);
   }, []);
 
   if (!series.length) return <><Empty>Для этой записи нет доступных временных рядов.</Empty><Notes notes={detail.notes} /></>;
-  return <div className="chart-section stack">
+  return <div className="chart-section stack" data-testid="timeline-section" data-tone={light ? 'light' : 'dark'}>
     <div className="chart-toolbar">
       <div className="chips" role="group" aria-label="Ряды измерений">{series.map(s => <Button key={s.id} aria-pressed={selected.includes(s.id)}
         onClick={() => setSelected(ids => ids.includes(s.id) ? ids.filter(id => id !== s.id) : [...ids, s.id])}>
         <span className="series-dot" style={{ backgroundColor: s.color }} />{s.name}{s.unit && ` · ${s.unit}`}
       </Button>)}</div>
+      <ZoomControls light={light} label={`${xLabel(range[0])} — ${xLabel(range[1])}`}
+        canZoomIn={canZoomIn} canZoomOut={canZoomOut} resetDisabled={isFull}
+        zoomIn={() => zoomBy(.5)} zoomOut={() => zoomBy(2)} reset={resetZoom} />
     </div>
     {visible.length ? <>
       <p className="chart-hint muted text-xs">Слева: {visible[0].name}{visible[0].unit && `, ${visible[0].unit}`}.
         {visible[1] && ` Справа: ${visible[1].name}${visible[1].unit ? `, ${visible[1].unit}` : ''}.`}
         {visible.length > 2 && ' Остальные ряды — со своими шкалами.'}
-        {' '}Нажмите и удерживайте график, чтобы увидеть значения.</p>
+        {' '}Нажмите и удерживайте график, чтобы увидеть значения. Масштаб — кнопки, Ctrl + колесо или щипок двумя пальцами.</p>
       <div className="chart-plot" ref={plotRef} data-testid="timeline" data-tone={light ? 'light' : 'dark'} role="group" tabIndex={0}
         aria-label={`${detail.title}: временные ряды. Нажмите и удерживайте график или используйте стрелки влево и вправо, чтобы увидеть значения.`}
         onPointerDown={event => {
           if (event.pointerType === 'mouse' && event.button !== 0) return;
-          if (pointer.current !== null) return;
-          pointer.current = event.pointerId;
+          if (pointers.current.size >= 2 || pointers.current.has(event.pointerId)) return;
+          pointers.current.set(event.pointerId, { x: event.clientX, y: event.clientY });
           try { event.currentTarget.setPointerCapture(event.pointerId); } catch { /* ignore */ }
-          setActive(scrubAt(event));
+          if (pointers.current.size === 1) {
+            pointer.current = event.pointerId;
+            gesture.current = null;
+            setActive(scrubAt(event));
+          } else {
+            pointer.current = null;
+            setActive(null);
+            const rect = event.currentTarget.getBoundingClientRect();
+            const [a, b] = [...pointers.current.values()];
+            gesture.current = { range, midpoint: (a.x + b.x) / 2, distance: Math.max(10, Math.abs(a.x - b.x)),
+              left: rect.left + leftPad, width: Math.max(1, rect.width - leftPad - rightPad) };
+          }
         }}
         onPointerMove={event => {
+          const tracked = pointers.current.get(event.pointerId);
+          if (!tracked) return;
+          if (event.pointerType === 'mouse' && event.buttons === 0) { finishPointer(event, true); return; }
+          pointers.current.set(event.pointerId, { x: event.clientX, y: event.clientY });
+          if (gesture.current && pointers.current.size >= 2) { applyPinch(event); return; }
           if (pointer.current !== event.pointerId) return;
-          if (event.pointerType === 'mouse' && event.buttons === 0) { endPointer(event, true); return; }
           const rect = event.currentTarget.getBoundingClientRect();
           if (event.clientX < rect.left || event.clientX > rect.right || event.clientY < rect.top || event.clientY > rect.bottom) {
             setActive(null);
@@ -197,10 +305,10 @@ export function Timeline({ detail, timezone, light = false }: { detail: Detail; 
           }
           setActive(scrubAt(event));
         }}
-        onPointerUp={event => endPointer(event, true)}
-        onPointerCancel={event => endPointer(event, true)}
-        onLostPointerCapture={event => endPointer(event, false)}
-        onPointerLeave={event => { if (pointer.current === event.pointerId) setActive(null); }}
+        onPointerUp={event => finishPointer(event, true)}
+        onPointerCancel={event => finishPointer(event, true)}
+        onLostPointerCapture={event => finishPointer(event, false)}
+        onPointerLeave={event => { if (!gesture.current && pointer.current === event.pointerId) setActive(null); }}
         onContextMenu={event => event.preventDefault()}
         onBlur={() => { if (active?.mode === 'keyboard') setActive(null); }}
         onKeyDown={event => {
@@ -209,15 +317,16 @@ export function Timeline({ detail, timezone, light = false }: { detail: Detail; 
           event.preventDefault();
           const rect = event.currentTarget.getBoundingClientRect();
           const track = Math.max(1, rect.width - leftPad - rightPad);
-          const step = Math.max(1, total / 60);
-          const from = active?.mode === 'keyboard' ? active.x : total / 2;
-          const x = event.key === 'Home' ? 0 : event.key === 'End' ? total
-            : clamp(from + (event.key === 'ArrowLeft' ? -step : step), 0, total);
-          setActive({ x, px: leftPad + (x / total) * track, py: Math.round(rect.height * 0.4), mode: 'keyboard' });
+          const step = Math.max(1, span / 60);
+          const from = active?.mode === 'keyboard' ? active.x : range[0] + span / 2;
+          const x = event.key === 'Home' ? range[0] : event.key === 'End' ? range[1]
+            : clamp(from + (event.key === 'ArrowLeft' ? -step : step), range[0], range[1]);
+          setActive({ x, px: leftPad + ((x - range[0]) / span) * track, py: Math.round(rect.height * 0.4), mode: 'keyboard' });
         }}>
         <ReactEChartsCore echarts={echarts} option={option} replaceMerge={['yAxis', 'series']} lazyUpdate style={{ height: 'clamp(195px, 25dvh, 255px)' }} />
         <div className="chart-layer" aria-hidden="true" style={{ left: leftPad, right: rightPad, top: 16, bottom: 30 }}>
-          <span className={`chart-cursor${active ? ' is-visible' : ''}`} style={{ left: `${(shown ? shown.x / total : 0) * 100}%` }} />
+          <span className={`chart-cursor${active ? ' is-visible' : ''}`}
+            style={{ left: `${clamp((shown ? shown.x : range[0]) - range[0], 0, span) / span * 100}%` }} />
         </div>
         <div className="chart-hit" data-testid="chart-hover-zone" aria-hidden="true" />
         <ChartTip anchor={active ? { x: active.px, y: active.py } : null} plotRef={plotRef} light={light}>
@@ -249,64 +358,154 @@ export function TrendBars({ values, label, light = false, unit = 'ч' }: {
   const reduced = useReducedMotion();
   const tone = palette[light ? 'light' : 'dark'];
   const plotRef = useRef<HTMLDivElement>(null);
+  const pointers = useRef<Pointers>(new Map());
   const pointer = useRef<number | null>(null);
+  const gesture = useRef<PinchGesture | null>(null);
   const [active, setActive] = useState<{ index: number; px: number; py: number; mode: 'pointer' | 'keyboard' } | null>(null);
   const shown = useHeld(active);
-  const count = values.length;
-  const activeIndex = active && count ? Math.min(active.index, count - 1) : null;
-  const tipItem = shown && count ? values[Math.min(shown.index, count - 1)] : null;
+  const totalCount = values.length;
+  const lastIndex = Math.max(0, totalCount - 1);
+  const [range, setRange] = useState<[number, number]>([0, lastIndex]);
+  const from = clamp(range[0], 0, lastIndex);
+  const to = clamp(range[1], from, lastIndex);
+  const windowCount = to - from + 1;
+  const minCount = Math.min(3, Math.max(1, totalCount));
+  const isFull = from <= 0 && to >= lastIndex;
+  const canZoomIn = totalCount > minCount && windowCount > minCount;
+  const canZoomOut = totalCount > minCount && !isFull;
+  const slice = useMemo(() => values.slice(from, to + 1), [values, from, to]);
+  const activeIndex = active ? clamp(active.index, from, to) : null;
+  const hasData = values.some(item => item.value != null);
+
+  useLayoutEffect(() => {
+    setRange([0, Math.max(0, totalCount - 1)]);
+    setActive(null);
+  }, [totalCount]);
 
   const option = useMemo(() => ({
     animation: !reduced, animationDuration: 260, animationDurationUpdate: 0,
     grid: { top: 16, bottom: 30, left: 44, right: 14 },
-    xAxis: { type: 'category', data: values.map(item => `${item.date.slice(8)}.${item.date.slice(5, 7)}`),
+    xAxis: { type: 'category', data: slice.map(item => shortDate(item.date)),
       axisLabel: { color: tone.ink, hideOverlap: true, margin: 10 },
       axisLine: { lineStyle: { color: tone.axis } }, axisTick: { show: false } },
     yAxis: { type: 'value', axisLabel: { color: tone.ink }, axisLine: { show: false }, axisTick: { show: false },
       splitLine: { lineStyle: { color: tone.grid } } },
     series: [{ type: 'bar', silent: true, emphasis: { disabled: true }, barMaxWidth: 28,
-      data: values.map((entry, i) => ({ value: entry.value, itemStyle: {
-        color: i === activeIndex ? tone.barActive : tone.bar, borderRadius: [5, 5, 0, 0],
+      data: slice.map((entry, i) => ({ value: entry.value, itemStyle: {
+        color: from + i === activeIndex ? tone.barActive : tone.bar, borderRadius: [5, 5, 0, 0],
       } })),
     }],
-  }), [values, activeIndex, reduced, light, tone]);
+  }), [slice, from, activeIndex, reduced, light, tone]);
 
-  useEffect(() => {
-    const cancel = () => { pointer.current = null; setActive(null); };
-    window.addEventListener('blur', cancel);
-    return () => window.removeEventListener('blur', cancel);
-  }, []);
-
-  if (!values.some(item => item.value != null)) return <Empty>Пока нет измерений за этот период.</Empty>;
+  const zoomBy = (factor: number) => {
+    setActive(null);
+    setRange(([start, end]) => {
+      const current = end - start + 1;
+      const next = clamp(Math.round(current * factor), minCount, totalCount);
+      const center = (start + end) / 2;
+      const first = clamp(Math.round(center - (next - 1) / 2), 0, Math.max(0, totalCount - next));
+      return [first, first + next - 1];
+    });
+  };
+  const resetZoom = () => { setActive(null); setRange([0, lastIndex]); };
 
   const barAt = (event: PointerEvent<HTMLDivElement>) => {
     const rect = event.currentTarget.getBoundingClientRect();
     const track = Math.max(1, rect.width - 44 - 14);
     const ratio = clamp((event.clientX - rect.left - 44) / track, 0, 0.9999);
-    return { index: Math.min(count - 1, Math.floor(ratio * count)), px: clamp(event.clientX - rect.left, 0, rect.width),
-      py: clamp(event.clientY - rect.top, 0, rect.height), mode: 'pointer' as const };
+    return { index: from + Math.min(windowCount - 1, Math.floor(ratio * windowCount)),
+      px: clamp(event.clientX - rect.left, 0, rect.width), py: clamp(event.clientY - rect.top, 0, rect.height), mode: 'pointer' as const };
   };
-  const endPointer = (event: PointerEvent<HTMLDivElement>, releaseCapture: boolean) => {
-    if (pointer.current !== event.pointerId) return;
-    pointer.current = null;
-    if (releaseCapture && event.currentTarget.hasPointerCapture?.(event.pointerId)) {
-      try { event.currentTarget.releasePointerCapture(event.pointerId); } catch { /* pointer already released */ }
-    }
+  const finishPointer = (event: PointerEvent<HTMLDivElement>, releaseCapture: boolean) => {
+    const id = event.pointerId;
+    if (!pointers.current.delete(id)) return;
+    if (pointers.current.size < 2) gesture.current = null;
+    if (pointer.current === id) pointer.current = null;
     setActive(null);
+    if (releaseCapture && event.currentTarget.hasPointerCapture?.(id)) {
+      try { event.currentTarget.releasePointerCapture(id); } catch { /* pointer already released */ }
+    }
   };
-  return <div className="stack" role="group" aria-label={label}>
+  const applyPinch = () => {
+    const g = gesture.current;
+    const [a, b] = [...pointers.current.values()];
+    if (!g || !a || !b) return;
+    const midpoint = (a.x + b.x) / 2;
+    const distance = Math.max(10, Math.abs(a.x - b.x));
+    const originalCount = g.range[1] - g.range[0] + 1;
+    const nextCount = clamp(Math.round(originalCount * g.distance / distance), minCount, totalCount);
+    const ratio = clamp((midpoint - g.left) / g.width, 0, 1);
+    const anchor = g.range[0] + ratio * originalCount;
+    const first = clamp(Math.round(anchor - ratio * nextCount), 0, Math.max(0, totalCount - nextCount));
+    setActive(null);
+    setRange([first, first + nextCount - 1]);
+  };
+
+  // Ctrl/⌘ + колесо — масштаб вокруг курсора; обычное колесо по-прежнему скроллит страницу.
+  useEffect(() => {
+    const node = plotRef.current;
+    if (!node || !hasData) return;
+    const onWheel = (event: WheelEvent) => {
+      if (!event.ctrlKey && !event.metaKey) return;
+      event.preventDefault();
+      const rect = node.getBoundingClientRect();
+      const track = Math.max(1, rect.width - 44 - 14);
+      const ratio = clamp((event.clientX - rect.left - 44) / track, 0, 1);
+      const factor = Math.exp(clamp(event.deltaY, -120, 120) * 0.006);
+      setActive(null);
+      setRange(([start, end]) => {
+        const current = end - start + 1;
+        const next = clamp(Math.round(current * factor), minCount, totalCount);
+        const center = start + ratio * current;
+        const first = clamp(Math.round(center - ratio * next), 0, Math.max(0, totalCount - next));
+        return [first, first + next - 1];
+      });
+    };
+    node.addEventListener('wheel', onWheel, { passive: false });
+    return () => node.removeEventListener('wheel', onWheel);
+  }, [hasData, totalCount, minCount]);
+  useEffect(() => {
+    const cancel = () => { pointers.current.clear(); pointer.current = null; gesture.current = null; setActive(null); };
+    window.addEventListener('blur', cancel);
+    return () => window.removeEventListener('blur', cancel);
+  }, []);
+
+  if (!hasData) return <Empty>Пока нет измерений за этот период.</Empty>;
+  const tipItem = shown ? values[clamp(shown.index, 0, lastIndex)] : null;
+  return <div className="chart-section stack" data-testid="trend-bars-section" data-tone={light ? 'light' : 'dark'} role="group" aria-label={label}>
+    <div className="chart-toolbar">
+      <span className="chart-hint muted text-xs">Нажмите и удерживайте столбец, чтобы увидеть значение. Масштаб — кнопки, Ctrl + колесо или щипок двумя пальцами.</span>
+      <ZoomControls light={light} label={`${shortDate(values[from].date)} — ${shortDate(values[to].date)}`}
+        canZoomIn={canZoomIn} canZoomOut={canZoomOut} resetDisabled={isFull}
+        zoomIn={() => zoomBy(.5)} zoomOut={() => zoomBy(2)} reset={resetZoom} />
+    </div>
     <div className="bar-chart" ref={plotRef} data-testid="trend-bars" data-tone={light ? 'light' : 'dark'} role="group" tabIndex={0}
       aria-label={`${label}: нажмите и удерживайте столбец или используйте стрелки влево и вправо, чтобы увидеть значение.`}
       onPointerDown={event => {
         if (event.pointerType === 'mouse' && event.button !== 0) return;
-        if (pointer.current !== null) return;
-        pointer.current = event.pointerId;
+        if (pointers.current.size >= 2 || pointers.current.has(event.pointerId)) return;
+        pointers.current.set(event.pointerId, { x: event.clientX, y: event.clientY });
         try { event.currentTarget.setPointerCapture(event.pointerId); } catch { /* ignore */ }
-        setActive(barAt(event));
+        if (pointers.current.size === 1) {
+          pointer.current = event.pointerId;
+          gesture.current = null;
+          setActive(barAt(event));
+        } else {
+          pointer.current = null;
+          setActive(null);
+          const rect = event.currentTarget.getBoundingClientRect();
+          const [a, b] = [...pointers.current.values()];
+          gesture.current = { range: [from, to], midpoint: (a.x + b.x) / 2, distance: Math.max(10, Math.abs(a.x - b.x)),
+            left: rect.left + 44, width: Math.max(1, rect.width - 44 - 14) };
+        }
       }}
       onPointerMove={event => {
+        const tracked = pointers.current.get(event.pointerId);
+        if (!tracked) return;
+        if (event.pointerType === 'mouse' && event.buttons === 0) { finishPointer(event, true); return; }
+        pointers.current.set(event.pointerId, { x: event.clientX, y: event.clientY });
+        if (gesture.current && pointers.current.size >= 2) { applyPinch(); return; }
         if (pointer.current !== event.pointerId) return;
-        if (event.pointerType === 'mouse' && event.buttons === 0) { endPointer(event, true); return; }
         const rect = event.currentTarget.getBoundingClientRect();
         if (event.clientX < rect.left || event.clientX > rect.right || event.clientY < rect.top || event.clientY > rect.bottom) {
           setActive(null);
@@ -314,10 +513,10 @@ export function TrendBars({ values, label, light = false, unit = 'ч' }: {
         }
         setActive(barAt(event));
       }}
-      onPointerUp={event => endPointer(event, true)}
-      onPointerCancel={event => endPointer(event, true)}
-      onLostPointerCapture={event => endPointer(event, false)}
-      onPointerLeave={event => { if (pointer.current === event.pointerId) setActive(null); }}
+      onPointerUp={event => finishPointer(event, true)}
+      onPointerCancel={event => finishPointer(event, true)}
+      onLostPointerCapture={event => finishPointer(event, false)}
+      onPointerLeave={event => { if (!gesture.current && pointer.current === event.pointerId) setActive(null); }}
       onContextMenu={event => event.preventDefault()}
       onBlur={() => { if (active?.mode === 'keyboard') setActive(null); }}
       onKeyDown={event => {
@@ -326,17 +525,18 @@ export function TrendBars({ values, label, light = false, unit = 'ч' }: {
         event.preventDefault();
         const rect = event.currentTarget.getBoundingClientRect();
         const track = Math.max(1, rect.width - 44 - 14);
-        const from = active?.mode === 'keyboard' ? active.index : count - 1;
-        const index = event.key === 'Home' ? 0 : event.key === 'End' ? count - 1
-          : clamp(from + (event.key === 'ArrowLeft' ? -1 : 1), 0, count - 1);
-        setActive({ index, px: 44 + (index + .5) / Math.max(1, count) * track, py: Math.round(rect.height * 0.42), mode: 'keyboard' });
+        const fromIndex = active?.mode === 'keyboard' ? active.index : to;
+        const index = event.key === 'Home' ? from : event.key === 'End' ? to
+          : clamp(fromIndex + (event.key === 'ArrowLeft' ? -1 : 1), from, to);
+        setActive({ index, px: 44 + ((index - from + .5) / Math.max(1, windowCount)) * track,
+          py: Math.round(rect.height * 0.42), mode: 'keyboard' });
       }}>
       <ReactEChartsCore echarts={echarts} option={option} style={{ height: 206 }} />
       <div className="chart-layer" aria-hidden="true" style={{ left: 44, right: 14, top: 16, bottom: 30 }}>
         <span className={`bar-band${active ? ' is-visible' : ''}`} style={{
-          left: `${(shown ? Math.min(shown.index, count - 1) : 0) * 100 / Math.max(1, count)}%`,
-          width: `${100 / Math.max(1, count)}%`,
-          background: light ? 'rgba(79,122,36,.1)' : 'rgba(195,180,255,.12)',
+          left: `${(shown ? clamp(shown.index, from, to) - from : 0) * 100 / Math.max(1, windowCount)}%`,
+          width: `${100 / Math.max(1, windowCount)}%`,
+          background: tone.band,
         }} />
       </div>
       <div className="chart-hit" data-testid="chart-hover-zone" aria-hidden="true" />
@@ -351,7 +551,6 @@ export function TrendBars({ values, label, light = false, unit = 'ч' }: {
         </>}
       </ChartTip>
     </div>
-    <p className="chart-hint muted text-xs">Нажмите и удерживайте столбец, чтобы увидеть значение.</p>
   </div>;
 }
 

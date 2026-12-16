@@ -30,6 +30,7 @@ const screenshots = process.env.G_SIGN_SCREENSHOTS && resolve(root, process.env.
 const failures = [];
 const stages = [];
 let stageName = 'запуск';
+let todayIso = '';
 const TG_INIT_DATA = 'browser-test-init-data';
 const telegramStub = `
   window.Telegram = { WebApp: {
@@ -56,7 +57,7 @@ function monitor(page) {
   });
   page.on('requestfailed', request => {
     const error = request.failure()?.errorText ?? 'unknown';
-    // Only aborted requests and the external Telegram script may fail. Everything else is our app/API.
+    // Only genuinely external/aborted requests are tolerated; everything else is our app/API.
     if (error === 'net::ERR_ABORTED') return;
     if (error === 'net::ERR_SOCKET_NOT_CONNECTED' && /telegram\.org\/js\/telegram-web-app\.js/.test(request.url())) return;
     failures.push(`${request.method()} ${request.url()}: ${error}`);
@@ -81,7 +82,7 @@ async function openPage(browser, options, { telegram = false } = {}) {
   const firstDashboard = page.waitForRequest(request => request.url().includes('/api/dashboard?'));
   await page.goto('/');
   assert.equal((await firstDashboard).headers()['x-telegram-init-data'], telegram ? TG_INIT_DATA : '');
-  await expect(page.locator('html')).toHaveAttribute('data-theme', 'light');
+  await expect(page.locator('html')).toHaveAttribute('data-theme', 'dark');
   await expect(page.locator('[data-widget="steps"]')).toBeVisible();
   return page;
 }
@@ -101,11 +102,22 @@ async function capture(page, name) {
 const button = (page, name) => page.getByRole('button', { name, exact: true });
 const nav = (page, name) => page.getByRole('navigation', { name: 'Разделы' }).getByRole('link', { name, exact: true });
 
+/** The theme is forced dark regardless of Telegram's colorScheme. Read actual computed surfaces. */
+async function assertDarkSurface(locator, label) {
+  const css = await locator.evaluate(element => {
+    const style = getComputedStyle(element);
+    return { color: style.backgroundColor, image: style.backgroundImage };
+  });
+  const stops = [...`${css.color} ${css.image}`.matchAll(/rgba?\(([^)]+)\)/g)].map(match => match[1].split(',').map(value => Number(value.trim())));
+  const dark = stops.find(([r, g, b, alpha = 1]) => alpha > 0.5 && r + g + b < 180);
+  assert.ok(dark, `${label}: expected a dark surface, got ${JSON.stringify(css)}`);
+}
+
 /** The redesigned sheets have no close button: swipe chrome, hint and accessibility all live in the custom Modal. */
 async function assertSheetChrome(dialog) {
   await expect(dialog.locator('.sheet-chrome')).toHaveCount(1);
   await expect(dialog.locator('.sheet-dismiss-hint')).toBeVisible();
-  await expect(dialog.locator('.sheet-dismiss-hint')).toHaveText('Потяните вверх, чтобы закрыть');
+  await expect(dialog.locator('.sheet-dismiss-hint')).toHaveText('Потяните вниз, чтобы закрыть');
   await expect(dialog.getByRole('button', { name: /^(Закрыть|×|✕|X)$/ })).toHaveCount(0);
   assert.equal(await dialog.locator('.dialog-close, [aria-label="Закрыть"]').count(), 0, 'old close button is still in DOM');
 }
@@ -126,14 +138,24 @@ async function dialogFits(dialog, label) {
   assert.ok(sizes.body[0] <= sizes.body[1] + 1, `${label}: dialog body overflows horizontally (${sizes.body.join(' > ')})`);
 }
 
-async function swipeUp(page, handle) {
+async function assertNoSliders(container, label) {
+  assert.equal(await container.locator('input[type=range]').count(), 0, `${label}: range input is still present`);
+  assert.equal(await container.getByRole('slider').count(), 0, `${label}: slider control is still present`);
+}
+
+/** Mouse swipe DOWN over the chrome or the heading; checks dragging/armed state before release. */
+async function swipeDown(page, dialog, handle) {
   const box = await handle.boundingBox();
-  assert.ok(box, 'swipe handle (.sheet-chrome) is visible');
+  assert.ok(box, 'swipe handle is visible');
   const x = box.x + box.width / 2;
   const y = box.y + box.height / 2;
   await page.mouse.move(x, y);
   await page.mouse.down();
-  await page.mouse.move(x, y - 150, { steps: 16 });
+  await page.mouse.move(x, y + 60, { steps: 6 });
+  await expect(dialog).toHaveClass(/sheet-dragging/);
+  await expect(dialog).not.toHaveClass(/sheet-armed/);
+  await page.mouse.move(x, y + 125, { steps: 6 });
+  await expect(dialog).toHaveClass(/sheet-armed/);
   await page.mouse.up();
 }
 
@@ -144,25 +166,42 @@ async function touchTools(page) {
     client = await page.context().newCDPSession(page);
     touchSessions.set(page, client);
   }
-  const send = (type, point) => client.send('Input.dispatchTouchEvent', {
-    type, touchPoints: point ? [{ id: 0, x: Math.round(point.x), y: Math.round(point.y) }] : [],
+  const send = (type, points = []) => client.send('Input.dispatchTouchEvent', {
+    type, touchPoints: points.map((point, id) => ({ id, x: Math.round(point.x), y: Math.round(point.y) })),
   });
   return {
-    start: point => send('touchStart', point),
-    move: point => send('touchMove', point),
-    end: () => send('touchEnd', null),
-    async swipeUp(box) {
-      const x = box.x + box.width / 2;
-      const y = box.y + box.height / 2;
-      await send('touchStart', { x, y });
-      for (let step = 1; step <= 8; step++) {
-        await delay(20);
-        await send('touchMove', { x, y: y - 150 * step / 8 });
-      }
-      await delay(20);
-      await send('touchEnd', null);
-    },
+    down: (...points) => send('touchStart', points),
+    move: (...points) => send('touchMove', points),
+    up: () => send('touchEnd', []),
   };
+}
+
+/** Zoom controls: reset/zoom-out disabled on the full range, zoom-in changes the label, reset restores it. */
+async function assertZoomControls(section) {
+  const range = section.getByTestId('chart-range-label');
+  const zoomIn = section.getByTestId('chart-zoom-in');
+  const zoomOut = section.getByTestId('chart-zoom-out');
+  const reset = section.getByTestId('chart-zoom-reset');
+  await expect(range).toBeVisible();
+  const initial = (await range.innerText()).trim();
+  assert.ok(initial.length >= 3, 'chart range label is filled');
+  await expect(zoomIn).toBeEnabled();
+  await expect(zoomOut).toBeDisabled();
+  await expect(reset).toBeDisabled();
+  await zoomIn.click();
+  await expect.poll(async () => (await range.innerText()).trim()).not.toBe(initial);
+  const zoomed = (await range.innerText()).trim();
+  await expect(zoomOut).toBeEnabled();
+  await expect(reset).toBeEnabled();
+  await zoomOut.click();
+  await expect.poll(async () => (await range.innerText()).trim()).toBe(initial);
+  await expect(reset).toBeDisabled();
+  await zoomIn.click();
+  await expect.poll(async () => (await range.innerText()).trim()).toBe(zoomed);
+  await reset.click();
+  await expect.poll(async () => (await range.innerText()).trim()).toBe(initial);
+  await expect(reset).toBeDisabled();
+  return { initial, zoomed };
 }
 
 /** Press-and-hold inspection: a plain hover must stay quiet, pointerdown + move shows values, pointerup hides. */
@@ -190,25 +229,79 @@ async function assertPressOnlyChart(page, plot, tooltip, { expectText, label }) 
   await expect(tooltip).toHaveAttribute('aria-hidden', 'true');
 }
 
+async function assertActivityOrder(dialog) {
+  const order = await dialog.evaluate(element => {
+    const all = [...element.querySelectorAll('*')];
+    const metrics = element.querySelector('.metrics');
+    const stages = element.querySelector('.activity-stages');
+    const dynamics = [...element.querySelectorAll('h3')].find(node => node.textContent?.includes('Динамика тренировки'));
+    const timeline = element.querySelector('[data-testid="timeline"]');
+    return [metrics, stages, dynamics, timeline].map(node => node ? all.indexOf(node) : -1);
+  });
+  assert.ok(order.every(index => index >= 0), `activity sections are present: ${order}`);
+  assert.ok(order[0] < order[1] && order[1] < order[2] && order[2] < order[3],
+    `activity order must be metrics → stages → dynamics → timeline, got ${order}`);
+}
+
+async function assertPlanOrder(dialog) {
+  const order = await dialog.evaluate(element => {
+    const all = [...element.querySelectorAll('*')];
+    return ['.workout-map', '.workout-forecast', '.preserve-lines'].map(selector => {
+      const node = element.querySelector(selector);
+      return node ? all.indexOf(node) : -1;
+    });
+  });
+  assert.ok(order.every(index => index >= 0), `plan map/forecast/notes are present: ${order}`);
+  assert.ok(order[0] < order[1] && order[1] < order[2],
+    `plan dialog order must be map → forecast → notes, got ${order}`);
+}
+
 let browser;
 try {
   await expect.poll(async () => fetch(`${baseURL}/health`).then(r => r.ok).catch(() => false)).toBe(true);
   if (screenshots) await mkdir(screenshots, { recursive: true });
   browser = await chromium.launch({ executablePath: process.env.G_SIGN_CHROME });
 
-  // ── Desktop: overview, widgets, tooltip, yearly steps dialog ───────────────
-  stage('desktop 1440×1100: обзор, 7 виджетов, Radix tooltip, диалог шагов');
+  // ── Desktop: dark theme, overview, global FAB, widget tooltip, steps dialog ──
+  stage('desktop 1440×1100: тёмная тема, обзор, 7 виджетов, FAB-меню, диалог шагов');
   const desktop = await openPage(browser, { viewport: { width: 1440, height: 1100 }, reducedMotion: 'reduce' });
-  await expect(desktop.locator('html')).toHaveAttribute('data-theme', 'light');
+  await expect(desktop.locator('html')).toHaveAttribute('data-theme', 'dark');
+  await assertDarkSurface(desktop.locator('html'), 'html canvas');
+  await assertDarkSurface(desktop.locator('[data-widget]').first(), 'overview widget');
   assert.equal(await desktop.locator('[data-widget]').count(), 7, 'overview has 7 widgets');
   const widgetIds = await desktop.locator('[data-widget]').evaluateAll(nodes => nodes.map(node => node.dataset.widget));
   assert.equal(new Set(widgetIds).size, 7, 'widget ids are unique');
   for (const text of ['Календарь движения', 'Активность за неделю', 'Последняя ночь']) {
     assert.equal(await desktop.getByText(text, { exact: true }).count(), 0, `overview must not contain «${text}»`);
   }
-  assert.equal(await desktop.locator('input[type=range]').count(), 0, 'overview has no range inputs');
+  await assertNoSliders(desktop, 'overview');
+
+  const globalFab = desktop.locator('.add-workout-fab');
+  await expect(globalFab).toBeVisible();
+  const fabBox = await globalFab.boundingBox();
+  const viewport = desktop.viewportSize();
+  assert.ok(fabBox.x + fabBox.width <= viewport.width && fabBox.y + fabBox.height <= viewport.height, 'global FAB fits inside the viewport');
+  assert.ok(fabBox.x > viewport.width * 0.6 && fabBox.y > viewport.height * 0.6, 'global FAB sits in the bottom-right corner');
   await axe(desktop, 'overview');
   await capture(desktop, 'react-overview-desktop');
+
+  // FAB → menu: working entries, disabled future entries, Escape returns focus.
+  await globalFab.click();
+  let fabMenu = desktop.locator('.fab-add-menu');
+  await expect(fabMenu).toBeVisible();
+  await expect(fabMenu.getByRole('menuitem')).toHaveCount(4);
+  for (const label of ['Добавить тренировку', 'Добавить соревнование']) {
+    await expect(fabMenu.getByRole('menuitem', { name: new RegExp(label) })).not.toHaveAttribute('aria-disabled', 'true');
+  }
+  for (const label of ['Импорт тренировки', 'Из шаблона']) {
+    await expect(fabMenu.getByRole('menuitem', { name: new RegExp(label) })).toHaveAttribute('aria-disabled', 'true');
+  }
+  await expect(fabMenu).toContainText(/скоро/i);
+  await axe(desktop, 'overview with FAB menu');
+  await capture(desktop, 'react-fab-menu-desktop');
+  await desktop.keyboard.press('Escape');
+  await expect(fabMenu).toHaveCount(0);
+  await expect(globalFab).toBeFocused();
 
   const stepsWidget = desktop.locator('[data-widget="steps"]');
   const widgetTooltip = desktop.locator('[role=tooltip].ui-tooltip');
@@ -229,22 +322,33 @@ try {
   await stepsWidget.click();
   let stepsDialog = desktop.getByRole('dialog', { name: 'Шаги за год' });
   await stepsDialog.waitFor();
-  await stepsDialog.locator('[data-testid="timeline"] canvas').first().waitFor();
+  await expect(stepsDialog.locator('[data-testid="timeline"] canvas').first()).toBeVisible();
+  await expect(globalFab).toBeHidden();
   await assertSheetChrome(stepsDialog);
-  assert.equal(await stepsDialog.locator('input[type=range]').count(), 0, 'steps dialog has no range inputs');
+  await assertNoSliders(stepsDialog, 'steps dialog');
   assert.equal(await stepsDialog.getByTestId('chart-range').count(), 0, 'old chart range control is gone');
-  assert.equal(await stepsDialog.getByRole('button', { name: /Приблизить|Отдалить|Сбросить масштаб|Сброс масштаба|Увеличить|Уменьшить/ }).count(), 0, 'steps dialog has no zoom buttons');
+  const stepsSection = stepsDialog.getByTestId('timeline-section').first();
+  await expect(stepsSection).toHaveAttribute('data-tone', 'dark');
+  await assertZoomControls(stepsSection);
   await axe(desktop, 'overview steps dialog');
   await capture(desktop, 'react-steps-dialog');
   await assertPressOnlyChart(desktop, stepsDialog.getByTestId('timeline'), stepsDialog.getByTestId('chart-tooltip'), {
     expectText: 'Шаги за год', label: 'steps yearly trend',
   });
 
-  // Overlay closes and returns focus to the widget.
+  // Swipe DOWN on the heading closes the sheet and returns focus to the widget.
+  await swipeDown(desktop, stepsDialog, stepsDialog.locator('.dialog-heading h2'));
+  await expect(stepsDialog).toHaveCount(0);
+  await expect(stepsWidget).toBeFocused();
+  await expect(globalFab).toBeVisible();
+  // Overlay closes too.
+  await stepsWidget.click();
+  stepsDialog = desktop.getByRole('dialog', { name: 'Шаги за год' });
+  await stepsDialog.waitFor();
   await desktop.locator('.overlay').click({ position: { x: 12, y: 12 } });
   await expect(stepsDialog).toHaveCount(0);
   await expect(stepsWidget).toBeFocused();
-  // Escape closes and returns focus to the widget.
+  // Escape closes too.
   await stepsWidget.click();
   stepsDialog = desktop.getByRole('dialog', { name: 'Шаги за год' });
   await stepsDialog.waitFor();
@@ -252,35 +356,44 @@ try {
   await expect(stepsDialog).toHaveCount(0);
   await expect(stepsWidget).toBeFocused();
 
-  // ── Desktop: sleep, weekly trend bars ──────────────────────────────────────
-  stage('desktop: сон — гипнограмма, press-only trend-bars, без range');
+  // ── Desktop: sleep, zoomed timeline and weekly trend bars ─────────────────
+  stage('desktop: сон — гипнограмма, zoom кнопками, press-only trend-bars, без range');
   await nav(desktop, 'Сон').click();
   await expect(desktop.getByRole('heading', { name: 'Гипнограмма' })).toBeVisible();
   await expect(desktop.getByTestId('timeline').first().locator('canvas').first()).toBeVisible();
-  assert.equal(await desktop.locator('input[type=range]').count(), 0, 'sleep page has no range inputs');
+  await assertNoSliders(desktop, 'sleep page');
+  await expect(globalFab).toBeVisible();
+  const sleepSections = desktop.getByTestId('timeline-section');
+  await expect(sleepSections).toHaveCount(2);
+  await assertZoomControls(sleepSections.first());
   await axe(desktop, 'sleep');
   await capture(desktop, 'react-sleep-desktop');
   await button(desktop, 'Неделя').click();
-  const trendBars = desktop.getByTestId('trend-bars');
-  await trendBars.waitFor();
+  const barSection = desktop.getByTestId('trend-bars-section');
+  await barSection.waitFor();
   await expect(desktop.getByRole('group', { name: 'Часы сна по дням' }).locator('canvas').first()).toBeVisible();
-  assert.equal(await desktop.locator('input[type=range]').count(), 0, 'weekly sleep page has no range inputs');
-  await assertPressOnlyChart(desktop, trendBars, trendBars.getByTestId('chart-tooltip'), {
+  await assertNoSliders(desktop, 'weekly sleep page');
+  await assertZoomControls(barSection);
+  await assertPressOnlyChart(desktop, barSection.getByTestId('trend-bars'), barSection.getByTestId('chart-tooltip'), {
     expectText: 'Часы сна по дням', label: 'weekly sleep bars',
   });
+  await axe(desktop, 'sleep week');
 
   // ── Desktop: profile heatmap ───────────────────────────────────────────────
-  stage('desktop: профиль — GitHub-heatmap, tooltip, клавиатура, смена года');
+  stage('desktop: профиль — GitHub-heatmap, tooltip, клавиатура, смена года, тёмные карточки');
   await nav(desktop, 'Профиль').click();
   const heatGroup = desktop.locator('[role=group][aria-label*="Дневные значения шагов"]');
   await expect(heatGroup).toBeVisible();
   await expect(heatGroup).toHaveAttribute('aria-label', /Дневные значения шагов за \d{4} год/);
+  await assertDarkSurface(desktop.locator('.heat-card'), 'heatmap card');
+  await assertDarkSurface(desktop.locator('.metric').first(), 'profile metric card');
   assert.equal(await desktop.locator('.heat-selection').count(), 0, 'old heat selection is gone');
   assert.equal(await desktop.getByText('Выберите день').count(), 0, 'no permanent «Выберите день» prompt');
   assert.equal(await desktop.getByText(/\d{4}-\d{2}-\d{2}/).count(), 0, 'no permanent ISO date on profile');
   assert.equal(await desktop.locator('.heat-card select').count(), 1, 'heatmap has exactly one select (year)');
   await expect(desktop.locator('.heat-card select')).toHaveAttribute('aria-label', 'Год активности');
   assert.equal(await desktop.locator('select[aria-label*="Месяц"], select[aria-label*="месяц"]').count(), 0, 'no month select');
+  await expect(globalFab).toBeVisible();
   await noHorizontalOverflow(desktop, 'profile');
   await axe(desktop, 'profile');
   await capture(desktop, 'react-profile-desktop');
@@ -288,6 +401,7 @@ try {
   const activeCell = desktop.locator('button.heat-square[tabindex="0"]');
   const activeDate = await activeCell.getAttribute('data-date');
   assert.match(activeDate, /^\d{4}-\d{2}-\d{2}$/);
+  todayIso = activeDate;
   const heatTooltip = desktop.locator('#heat-tooltip[role=tooltip]');
   await activeCell.hover();
   await expect(heatTooltip).toBeVisible();
@@ -325,10 +439,11 @@ try {
   await expect(desktop.getByText('За этот год пока нет данных')).toHaveCount(0);
 
   // ── Desktop: settings + trainer mode + coaching ────────────────────────────
-  stage('desktop: настройки, режим тренера, coaching и приглашение');
+  stage('desktop: настройки, режим тренера, coaching и приглашение; FAB скрыт на settings');
   await desktop.getByRole('button', { name: 'Настройки', exact: true }).click();
   await expect(desktop.getByRole('heading', { name: 'Режим аккаунта' })).toBeVisible();
   await expect(button(desktop, 'Подключить Garmin')).toBeDisabled();
+  assert.equal(await desktop.locator('.add-workout-fab').count(), 0, 'global FAB is not rendered on settings');
   await axe(desktop, 'settings');
   await capture(desktop, 'react-settings-desktop');
   await desktop.getByLabel('Присылать отчёты в Telegram').uncheck();
@@ -340,6 +455,7 @@ try {
 
   await nav(desktop, 'Тренер').click();
   await expect(desktop.getByRole('heading', { name: 'Мои спортсмены' })).toBeVisible();
+  await expect(globalFab).toBeVisible();
   await axe(desktop, 'coaching');
   await capture(desktop, 'react-coaching-desktop');
   const addAthlete = button(desktop, 'Добавить спортсмена');
@@ -352,134 +468,304 @@ try {
   await expect(inviteDialog).toHaveCount(0);
   await expect(addAthlete).toBeFocused();
 
-  // ── Desktop: workouts, activity dialog ─────────────────────────────────────
-  stage('desktop: тренировки — ActivityDialog, карта, отзыв, swipe/Escape');
+  // ── Desktop: workouts — FAB menu, race editor, history, unlinked activity ──
+  stage('desktop: тренировки — FAB-меню, соревнование, история и несвязанная активность');
   await nav(desktop, 'Тренировки').click();
   await expect(desktop.getByRole('heading', { name: 'Движение вперёд.' })).toBeVisible();
   await expect(desktop.getByRole('heading', { name: 'Календарь движения' })).toBeVisible();
+  assert.equal(await desktop.getByText('Прошедшие и выполненные планы').count(), 0, 'old past-plans fold is gone');
+  assert.equal(await desktop.getByRole('button', { name: 'Новый план', exact: true }).count(), 0, 'old header «Новый план» button is gone');
+  await expect(globalFab).toBeVisible();
+
+  // FAB → «Добавить соревнование» opens the editor in race mode (not saved).
+  await globalFab.click();
+  fabMenu = desktop.locator('.fab-add-menu');
+  await fabMenu.waitFor();
+  await fabMenu.getByRole('menuitem', { name: /Добавить соревнование/ }).click();
+  let editor = desktop.getByRole('dialog', { name: 'Новая тренировка' });
+  await editor.waitFor();
+  await expect(editor.getByLabel('Тип события')).toHaveValue('race');
+  await expect(editor.getByLabel('Вид спорта')).toHaveValue('running');
+  await expect(editor.getByTestId('workout-map')).toBeVisible();
+  await expect(globalFab).toBeHidden();
+  await desktop.keyboard.press('Escape');
+  await expect(editor).toHaveCount(0);
+  await expect(globalFab).toBeVisible();
+
   const history = button(desktop, 'История тренировок');
   await expect(history).toHaveAttribute('aria-expanded', 'false');
   await history.click();
   await expect(history).toHaveAttribute('aria-expanded', 'true');
-  const activityRow = desktop.locator('.activity-row').filter({ hasText: 'Утренний бег' }).first();
-  await expect(activityRow).toBeVisible();
-  await activityRow.click();
+  const activityCards = desktop.locator('.activity-card');
+  await expect(activityCards.first()).toBeVisible();
+  assert.ok(await activityCards.count() >= 2, 'history has multiple recorded activities');
+  await expect(activityCards.first()).toHaveAttribute('data-sport', 'running');
+  assert.equal((await activityCards.first().locator('.activity-emoji').innerText()).trim(), '🏃');
+  assert.equal(await desktop.locator('.activity-card .g-sign-mark').count(), 0, 'no G-Sign mark before linking a plan');
+
+  const unlinkedRow = activityCards.first();
+  await unlinkedRow.click();
   let activityDialog = desktop.getByRole('dialog', { name: 'Утренний бег' });
   await activityDialog.waitFor();
-  await activityDialog.locator('[data-testid="timeline"] canvas').first().waitFor();
+  await expect(activityDialog.locator('[data-testid="timeline"] canvas').first()).toBeVisible();
   await assertSheetChrome(activityDialog);
-  assert.equal(await activityDialog.locator('input[type=range]').count(), 0, 'activity dialog has no range inputs');
-  assert.equal(await activityDialog.getByRole('button', { name: /Приблизить|Отдалить|Сбросить масштаб|Сброс масштаба|Увеличить|Уменьшить/ }).count(), 0, 'activity dialog has no zoom buttons');
-  const series = activityDialog.getByRole('group', { name: 'Ряды измерений' });
-  await expect(series.getByRole('button')).toHaveCount(3);
-  await expect(series.getByRole('button', { name: /ЧСС/ })).toHaveAttribute('aria-pressed', 'true');
-  await expect(series.getByRole('button', { name: /Скорость/ })).toHaveAttribute('aria-pressed', 'true');
-  const altitudeChip = series.getByRole('button', { name: /Высота/ });
-  await expect(altitudeChip).toHaveAttribute('aria-pressed', 'false');
-  await altitudeChip.click();
-  await expect(altitudeChip).toHaveAttribute('aria-pressed', 'true');
-  await axe(desktop, 'activity dialog');
-  await capture(desktop, 'react-workout-desktop');
-  await button(activityDialog, 'Показать маршрут на карте').click();
-  await expect(activityDialog.getByRole('img', { name: 'Маршрут тренировки' })).toBeVisible();
-  await activityDialog.getByRole('button', { name: 'Отзыв о тренировке' }).click();
-  await activityDialog.getByLabel(/Как прошла тренировка/).fill('Проверочный отзыв');
-  await activityDialog.getByRole('button', { name: 'Нагрузка 7 из 10' }).click();
-  await button(activityDialog, 'Сохранить отзыв').click();
-  await expect(activityDialog.getByText('Отзыв сохранён.')).toBeVisible();
-
-  // Swipe up on the sheet chrome closes the dialog and restores focus to the activity row.
-  await swipeUp(desktop, activityDialog.locator('.sheet-chrome'));
+  await assertNoSliders(activityDialog, 'unlinked activity dialog');
+  await expect(activityDialog.locator('.activity-stages [data-testid="workout-bar"]')).toHaveCount(1);
+  await expect(activityDialog.locator('.activity-stages .workout-bar-seg')).toHaveCount(1);
+  await expect(activityDialog.locator('.activity-stage-note')).toBeVisible();
+  await expect(activityDialog.locator('.activity-stages .g-sign-mark')).toHaveCount(0);
+  await assertActivityOrder(activityDialog);
+  await assertZoomControls(activityDialog.getByTestId('timeline-section').first());
+  await axe(desktop, 'unlinked activity dialog');
+  await capture(desktop, 'react-activity-unlinked-desktop');
+  // Mouse swipe DOWN on the chrome: dragging → armed → closed, focus returns to the row.
+  await swipeDown(desktop, activityDialog, activityDialog.locator('.sheet-chrome'));
   await expect(activityDialog).toHaveCount(0);
-  await expect(activityRow).toBeFocused();
-  // Escape closes too.
-  await activityRow.click();
+  await expect(unlinkedRow).toBeFocused();
+  // Reopen and close with Escape too.
+  await unlinkedRow.click();
   activityDialog = desktop.getByRole('dialog', { name: 'Утренний бег' });
   await activityDialog.waitFor();
   await desktop.keyboard.press('Escape');
   await expect(activityDialog).toHaveCount(0);
-  await expect(activityRow).toBeFocused();
+  await expect(unlinkedRow).toBeFocused();
 
-  // ── Desktop: plan editor, map, FIT, completion, deletion ───────────────────
-  stage('desktop: новый план, карта этапов, FIT, completion nested, удаление');
-  await button(desktop, 'Новый план').click();
-  await desktop.getByRole('menuitem', { name: 'Бег', exact: true }).click();
-  let editor = desktop.getByRole('dialog', { name: 'Новая тренировка' });
+  // ── Desktop: FAB plan, collapsed map, actions FAB, FIT, completion, mark ────
+  stage('desktop: FAB-план — свёрнутая карта, actions FAB, FIT, completion, G-Sign-этапы, удаление');
+  await globalFab.click();
+  fabMenu = desktop.locator('.fab-add-menu');
+  await fabMenu.waitFor();
+  await fabMenu.getByRole('menuitem', { name: /Добавить тренировку/ }).click();
+  editor = desktop.getByRole('dialog', { name: 'Новая тренировка' });
   await editor.waitFor();
-  await expect(editor.getByTestId('workout-map')).toBeVisible();
-  const mapCards = editor.locator('button.map-card');
-  const mapPressed = editor.locator('button.map-card[aria-pressed]');
-  await expect(mapCards).toHaveCount(5);
-  await expect(mapPressed).toHaveCount(5);
+  await editor.getByTestId('workout-map').waitFor();
+  await assertSheetChrome(editor);
+  await expect(globalFab).toBeHidden();
+  await expect(editor.getByTestId('workout-map-list')).toBeVisible();
+  await expect(editor.locator('button.map-card')).toHaveCount(5);
+  await expect(editor.locator('button.map-card[aria-pressed]')).toHaveCount(5);
   assert.deepEqual(await editor.locator('button.map-card .map-number').allTextContents(), ['1', '2', '2.1', '2.2', '3']);
-  await expect(editor.locator('button.map-card[aria-pressed="true"]')).toHaveCount(1);
+  await expect(editor.locator('.workout-map-toggle')).toHaveCount(0);
+  await expect(editor.locator('.workout-bar-seg')).toHaveCount(12);
+  assert.equal(await editor.getByLabel('Тип события').inputValue(), 'workout');
+  await assertNoSliders(editor, 'plan editor');
   await noHorizontalOverflow(desktop, 'plan editor');
   await dialogFits(editor, 'plan editor');
   await editor.getByLabel('Название').fill('Проверка FIT');
-  await button(editor, '200 м легко / 400 м быстро').click();
-  await expect(mapCards).toHaveCount(5);
-  await expect(mapPressed).toHaveCount(5);
-  assert.deepEqual(await editor.locator('button.map-card .map-number').allTextContents(), ['1', '2', '2.1', '2.2', '3']);
-  await expect(editor.locator('button.map-card[aria-pressed="true"]')).toHaveCount(1);
-  await noHorizontalOverflow(desktop, 'plan editor after template');
-  await dialogFits(editor, 'plan editor after template');
+  await editor.getByLabel('Заметки к тренировке').fill('Заметка для порядка блоков');
   await axe(desktop, 'plan editor');
   await capture(desktop, 'react-plan-editor-desktop');
   await button(editor, 'Сохранить тренировку').click();
   await expect(editor).toHaveCount(0);
   await expect(desktop.getByRole('dialog')).toHaveCount(0);
+  await expect(globalFab).toBeVisible();
 
-  const planRow = desktop.locator('.row-button').filter({ hasText: 'Проверка FIT' });
-  await expect(planRow).toHaveCount(1);
-  await planRow.click();
-  const planDialog = desktop.getByRole('dialog', { name: 'Проверка FIT' });
+  const planCard = desktop.locator('.plan-card').filter({ hasText: 'Проверка FIT' });
+  await expect(planCard).toHaveCount(1);
+  await expect(planCard).toHaveAttribute('data-sport', 'running');
+  assert.equal((await planCard.locator('.plan-card-emoji').innerText()).trim(), '🏃');
+  await planCard.click();
+  let planDialog = desktop.getByRole('dialog', { name: 'Проверка FIT' });
   await planDialog.waitFor();
   await expect(planDialog.getByTestId('workout-map')).toBeVisible();
+  await expect(globalFab).toBeHidden();
   await assertSheetChrome(planDialog);
+  await assertNoSliders(planDialog, 'plan dialog');
   await noHorizontalOverflow(desktop, 'plan dialog');
   await dialogFits(planDialog, 'plan dialog');
-  await axe(desktop, 'plan dialog');
+
+  // The map is collapsed by default; the proportional bar and toggle are there, no cards.
+  const mapToggle = planDialog.locator('.workout-map-toggle');
+  await expect(planDialog.getByTestId('workout-map-list')).toHaveCount(0);
+  await expect(planDialog.locator('.map-card')).toHaveCount(0);
+  await expect(planDialog.getByTestId('workout-bar')).toBeVisible();
+  await expect(planDialog.locator('.workout-bar-seg')).toHaveCount(12);
+  await expect(mapToggle).toHaveAttribute('aria-expanded', 'false');
+  await expect(mapToggle).toContainText('Развернуть карту');
+  await planDialog.locator('.workout-forecast').waitFor();
+  await expect(planDialog.locator('.workout-forecast')).toContainText('Ориентир для предстоящей тренировки');
+  await expect(planDialog.locator('.workout-forecast')).not.toHaveAttribute('aria-busy', 'true');
+  await expect(planDialog.locator('.preserve-lines')).toHaveText('Заметка для порядка блоков');
+  await assertPlanOrder(planDialog);
+  await axe(desktop, 'plan dialog collapsed');
   await capture(desktop, 'react-plan-dialog-desktop');
 
-  const file = desktop.waitForEvent('download');
-  await button(planDialog, 'Скачать FIT').click();
-  const download = await file;
+  // Plan actions live in the persistent FAB and its menu.
+  let planFab = planDialog.locator('.dialog-fab .plan-fab-button');
+  await expect(planFab).toBeVisible();
+  await planFab.click();
+  let actions = desktop.locator('.plan-actions-menu');
+  await actions.waitFor();
+  let actionItems = await actions.getByRole('menuitem').allInnerTexts();
+  for (const required of ['Редактировать', 'Дублировать', 'Скачать FIT', 'Отметить выполненной', 'Удалить план G-Sign']) {
+    assert.ok(actionItems.some(text => text.includes(required)), `plan actions menu must contain «${required}»: ${JSON.stringify(actionItems)}`);
+  }
+  await axe(desktop, 'plan actions menu');
+  await capture(desktop, 'react-plan-actions-menu-desktop');
+  await desktop.keyboard.press('Escape');
+  await expect(actions).toHaveCount(0);
+  await expect(planFab).toBeFocused();
+
+  // Expand the map: five cards appear and the body scrolls while the FAB stays put.
+  await mapToggle.click();
+  await expect(planDialog.getByTestId('workout-map-list')).toBeVisible();
+  await expect(planDialog.locator('.map-card')).toHaveCount(5);
+  assert.deepEqual(await planDialog.locator('button.map-card .map-number').allTextContents(), ['1', '2', '2.1', '2.2', '3']);
+  await expect(mapToggle).toHaveAttribute('aria-expanded', 'true');
+  await expect(mapToggle).toContainText('Свернуть карту');
+  await dialogFits(planDialog, 'expanded plan dialog');
+  const planBody = planDialog.locator('.dialog-body');
+  const bodyOverflow = await planBody.evaluate(node => ({
+    scrollable: node.scrollHeight > node.clientHeight + 10, overflow: getComputedStyle(node).overflowY,
+  }));
+  assert.ok(bodyOverflow.scrollable, 'expanded plan dialog scrolls inside .dialog-body');
+  const fabBeforeScroll = await planFab.boundingBox();
+  await planBody.evaluate(node => { node.scrollTop = node.scrollHeight; });
+  await expect.poll(async () => planBody.evaluate(node => node.scrollTop)).toBeGreaterThan(0);
+  assert.equal(await planDialog.evaluate(node => node.scrollTop), 0, 'the dialog itself does not scroll — only .dialog-body does');
+  const fabAfterScroll = await planFab.boundingBox();
+  assert.ok(Math.abs(fabAfterScroll.x - fabBeforeScroll.x) < 1 && Math.abs(fabAfterScroll.y - fabBeforeScroll.y) < 1,
+    'plan FAB stays anchored while .dialog-body scrolls');
+  assert.equal(await planFab.evaluate(node => {
+    const rect = node.getBoundingClientRect();
+    return rect.top >= 0 && rect.bottom <= innerHeight && rect.left >= 0 && rect.right <= innerWidth;
+  }), true, 'plan FAB is inside the viewport while scrolled to the bottom');
+  await axe(desktop, 'plan dialog expanded');
+  await planBody.evaluate(node => { node.scrollTop = 0; });
+  await mapToggle.click();
+  await expect(planDialog.getByTestId('workout-map-list')).toHaveCount(0);
+  await expect(mapToggle).toContainText('Развернуть карту');
+
+  // FIT download through the actions menu.
+  await planFab.click();
+  actions = desktop.locator('.plan-actions-menu');
+  await actions.waitFor();
+  const downloadPromise = desktop.waitForEvent('download');
+  await actions.getByRole('menuitem', { name: /Скачать FIT/ }).click();
+  const download = await downloadPromise;
   assert.match(download.suggestedFilename(), /^g-sign-\d+\.fit$/);
   assert.equal((await readFile(await download.path())).subarray(8, 12).toString(), '.FIT', 'downloaded file is a FIT archive');
+  await expect(actions).toHaveCount(0);
 
-  await button(planDialog, 'Отметить выполненной').click();
+  // Completion is a nested sheet; the linked record is today's Garmin activity.
+  await planFab.click();
+  actions = desktop.locator('.plan-actions-menu');
+  await actions.waitFor();
+  await actions.getByRole('menuitem', { name: /Отметить выполненной/ }).click();
   const completion = desktop.getByRole('dialog', { name: 'План выполнен' });
   await completion.waitFor();
-  await expect(desktop.getByRole('dialog')).toHaveCount(2);
+  await expect(desktop.locator('[role=dialog]')).toHaveCount(2);
+  await expect(desktop.getByRole('dialog')).toHaveCount(1);
   await assertSheetChrome(completion);
-  await completion.getByLabel('Запись Garmin').locator('option').nth(1).waitFor({ state: 'attached' });
-  await completion.getByLabel('Запись Garmin').selectOption({ index: 1 });
+  await expect(completion.locator('.dialog-fab')).toHaveCount(0);
+  const activitySelect = completion.getByLabel('Запись Garmin');
+  await activitySelect.locator('option').nth(1).waitFor({ state: 'attached' });
+  const optionTexts = await activitySelect.locator('option').allTextContents();
+  const todayOption = optionTexts.find(text => text.startsWith(todayIso));
+  assert.ok(todayOption, `completion select must contain today's activity (${todayIso}): ${JSON.stringify(optionTexts.slice(0, 3))}`);
+  await activitySelect.selectOption({ label: todayOption });
   await button(completion, 'Сохранить выполнение').click();
   await expect(completion).toHaveCount(0);
   await expect(planDialog.getByText('✓ Выполнена')).toBeVisible();
-  await button(planDialog, 'Вернуть в планы').click();
-  await expect(button(planDialog, 'Отметить выполненной')).toBeVisible();
 
-  await button(planDialog, 'Удалить план G-Sign').click();
-  const removeConfirm = desktop.getByRole('dialog', { name: 'Удалить план G-Sign' });
+  // Close the plan: the history entry linked to it carries the G-Sign mark.
+  await desktop.keyboard.press('Escape');
+  await expect(planDialog).toHaveCount(0);
+  await expect(desktop.locator('.activity-card .g-sign-mark')).toHaveCount(1);
+  const linkedRow = desktop.locator('.activity-card').filter({ has: desktop.locator('.g-sign-mark') });
+  await expect(linkedRow).toHaveCount(1);
+  const todayLabel = new Intl.DateTimeFormat('ru-RU', { day: 'numeric', month: 'long', timeZone: 'UTC' })
+    .format(new Date(`${todayIso}T12:00:00Z`));
+  await expect(linkedRow).toContainText(`${todayLabel} ·`);
+  await linkedRow.click();
+
+  const linkedDialog = desktop.getByRole('dialog', { name: 'Утренний бег' });
+  await linkedDialog.waitFor();
+  await expect(linkedDialog.locator('[data-testid="timeline"] canvas').first()).toBeVisible();
+  await assertSheetChrome(linkedDialog);
+  await expect(linkedDialog.locator('.activity-stages [data-testid="workout-bar"]')).toHaveCount(1);
+  await expect(linkedDialog.locator('.activity-stages .workout-bar-seg')).toHaveCount(12);
+  await expect(linkedDialog.locator('.activity-stages .g-sign-mark')).toHaveCount(1);
+  await expect(linkedDialog.locator('.activity-stage-note')).toHaveCount(0);
+  await assertActivityOrder(linkedDialog);
+  await axe(desktop, 'linked activity dialog');
+  await capture(desktop, 'react-activity-linked-desktop');
+  await desktop.keyboard.press('Escape');
+  await expect(linkedDialog).toHaveCount(0);
+  await expect(linkedRow).toBeFocused();
+
+  // Completed plans are not in the list anymore; reopen one through its calendar day.
+  const todayCell = desktop.locator('.calendar-grid button[aria-current="date"]');
+  await expect(todayCell).toHaveCount(1);
+  await todayCell.click();
+  const dayDialog = desktop.getByRole('dialog').filter({ hasText: 'Проверка FIT' });
+  await dayDialog.waitFor();
+  const dayPlanRow = dayDialog.locator('.row-button').filter({ hasText: 'Проверка FIT' });
+  await expect(dayPlanRow).toHaveCount(1);
+  await dayPlanRow.click();
+  const reopened = desktop.getByRole('dialog', { name: 'Проверка FIT' });
+  await reopened.waitFor();
+  await expect(reopened.getByText('✓ Выполнена')).toBeVisible();
+  await expect(reopened.locator('.workout-map-toggle')).toContainText('Развернуть карту');
+
+  planFab = reopened.locator('.dialog-fab .plan-fab-button');
+  await planFab.click();
+  actions = desktop.locator('.plan-actions-menu');
+  await actions.waitFor();
+  actionItems = await actions.getByRole('menuitem').allInnerTexts();
+  for (const required of ['Вернуть в планы', 'Статистика выполненной тренировки', 'Удалить план G-Sign']) {
+    assert.ok(actionItems.some(text => text.includes(required)), `completed plan actions must contain «${required}»: ${JSON.stringify(actionItems)}`);
+  }
+
+  // Nested Confirm: cancel leaves the plan open.
+  await actions.getByRole('menuitem', { name: /Удалить план G-Sign/ }).click();
+  let removeConfirm = desktop.getByRole('dialog', { name: 'Удалить план G-Sign' });
   await removeConfirm.waitFor();
-  await expect(desktop.getByRole('dialog')).toHaveCount(2);
+  await expect(desktop.locator('[role=dialog]')).toHaveCount(2);
+  await expect(desktop.getByRole('dialog')).toHaveCount(1);
+  await assertSheetChrome(removeConfirm);
+  await removeConfirm.getByRole('button', { name: 'Отмена', exact: true }).click();
+  await expect(removeConfirm).toHaveCount(0);
+  await expect(reopened).toBeVisible();
+
+  // Return to plans from the FAB menu, then delete with a nested Confirm.
+  await planFab.click();
+  actions = desktop.locator('.plan-actions-menu');
+  await actions.waitFor();
+  await actions.getByRole('menuitem', { name: /Вернуть в планы/ }).click();
+  await expect(actions).toHaveCount(0);
+  await expect(reopened.getByText('✓ Выполнена')).toHaveCount(0);
+  await expect.poll(async () => desktop.locator('.plan-card').filter({ hasText: 'Проверка FIT' }).count()).toBe(1);
+
+  await planFab.click();
+  actions = desktop.locator('.plan-actions-menu');
+  await actions.waitFor();
+  await actions.getByRole('menuitem', { name: /Удалить план G-Sign/ }).click();
+  removeConfirm = desktop.getByRole('dialog', { name: 'Удалить план G-Sign' });
+  await removeConfirm.waitFor();
+  await expect(desktop.locator('[role=dialog]')).toHaveCount(2);
   await assertSheetChrome(removeConfirm);
   await removeConfirm.getByRole('button', { name: 'Подтвердить', exact: true }).click();
   await expect(removeConfirm).toHaveCount(0);
   await expect(desktop.getByRole('dialog')).toHaveCount(0);
-  await expect(planRow).toHaveCount(0);
+  await expect(desktop.locator('[role=dialog]')).toHaveCount(0);
+  await expect(desktop.locator('.plan-card').filter({ hasText: 'Проверка FIT' })).toHaveCount(0);
+  await expect(desktop.locator('.activity-card .g-sign-mark')).toHaveCount(0);
+  await expect(globalFab).toBeVisible();
 
-  // ── Mobile 390×844: Telegram bridge, nav, heatmap touch, activity touch ────
-  stage('mobile 390×844: Telegram bridge, nav-hidden, heatmap tap/scroll, touch-свайпы');
+  // ── Mobile 390×844 ─────────────────────────────────────────────────────────
+  stage('mobile 390×844: Telegram, nav-hidden, heatmap, pinch/zoom, touch swipe-down, FAB');
   const mobile = await openPage(browser, { ...devices['Pixel 7'], viewport: { width: 390, height: 844 }, reducedMotion: 'reduce' }, { telegram: true });
   assert.equal(mobile.viewportSize().width, 390);
   assert.equal(mobile.viewportSize().height, 844);
-  await expect(mobile.locator('html')).toHaveAttribute('data-theme', 'light');
+  await expect(mobile.locator('html')).toHaveAttribute('data-theme', 'dark');
+  await assertDarkSurface(mobile.locator('html'), 'mobile html canvas');
+  await assertDarkSurface(mobile.locator('[data-widget]').first(), 'mobile widget');
   await expect(mobile.locator('html')).toHaveAttribute('data-telegram-ready', 'true');
   await expect(mobile.locator('html')).toHaveAttribute('data-telegram-expanded', 'true');
   assert.equal(await mobile.locator('html').evaluate(node => getComputedStyle(node).getPropertyValue('--tg-inset-top').trim()), '18px', 'Telegram safe-area + content insets are applied');
   await noHorizontalOverflow(mobile, 'mobile overview');
+  await expect(mobile.locator('.add-workout-fab')).toBeVisible();
   await capture(mobile, 'react-overview-mobile');
 
   const mobileMenu = mobile.locator('#navigation');
@@ -511,40 +797,48 @@ try {
   assert.ok(scrollBox, 'heat scroller is visible');
   const swipeY = scrollBox.y + scrollBox.height * 0.42;
   const swipeStartX = scrollBox.x + scrollBox.width * 0.3;
-  await touch.start({ x: swipeStartX, y: swipeY });
+  await touch.down({ x: swipeStartX, y: swipeY });
   for (let step = 1; step <= 10; step++) {
     await delay(16);
     await touch.move({ x: swipeStartX + step * 14, y: swipeY });
   }
-  await touch.end();
+  await touch.up();
   await mobile.waitForTimeout(400);
   const heatScrollAfter = await heatScroll.evaluate(node => node.scrollLeft);
   assert.notEqual(heatScrollAfter, heatScrollStart.left, 'horizontal finger swipe scrolls the heatmap');
 
-  // Dismiss a possible drag tooltip, then tap a cell to inspect it.
-  await mobile.locator('.page-header h1').click();
+  // Dismiss any drag tooltip, then tap the active cell to inspect it.
+  await mobile.evaluate(() => window.scrollTo(0, 0));
   await expect(mobile.locator('#heat-tooltip')).toHaveCount(0);
   const activeHeat = mobile.locator('button.heat-square[tabindex="0"]');
   await activeHeat.scrollIntoViewIfNeeded();
   await mobile.waitForTimeout(350);
-  const activeLabel = await activeHeat.getAttribute('aria-label');
-  const activeHeatBox = await activeHeat.boundingBox();
+  let activeHeatBox = await activeHeat.boundingBox();
+  const mobileFabBox = await mobile.locator('.add-workout-fab').boundingBox();
+  // The fixed FAB can cover the bottom-right corner; scroll a little if it overlaps the cell.
+  if (activeHeatBox && mobileFabBox && activeHeatBox.x < mobileFabBox.x + mobileFabBox.width && activeHeatBox.x + activeHeatBox.width > mobileFabBox.x
+    && activeHeatBox.y < mobileFabBox.y + mobileFabBox.height && activeHeatBox.y + activeHeatBox.height > mobileFabBox.y) {
+    await mobile.evaluate(() => window.scrollBy(0, 160));
+    await mobile.waitForTimeout(300);
+    activeHeatBox = await activeHeat.boundingBox();
+  }
   assert.ok(activeHeatBox, 'heat cell is visible after scrolling');
-  await touch.start({ x: activeHeatBox.x + activeHeatBox.width / 2, y: activeHeatBox.y + activeHeatBox.height / 2 });
+  const activeLabel = await activeHeat.getAttribute('aria-label');
+  await touch.down({ x: activeHeatBox.x + activeHeatBox.width / 2, y: activeHeatBox.y + activeHeatBox.height / 2 });
   const mobileHeatTip = mobile.locator('#heat-tooltip[role=tooltip]');
   await expect(mobileHeatTip).toBeVisible();
   await expect(mobileHeatTip).toContainText(activeLabel.split(':')[0]);
   await expect(mobileHeatTip).toContainText('шагов');
-  await touch.end();
+  await touch.up();
   await mobile.waitForTimeout(200);
-  await mobile.locator('.page-header h1').click();
-  await expect(mobileHeatTip).toHaveCount(0);
   await mobile.evaluate(() => window.scrollTo(0, 0));
+  await expect(mobileHeatTip).toHaveCount(0);
   await expect(mobileMenu).not.toHaveClass(/nav-hidden/);
 
-  // Keyboard tools hide/restore the mobile navigation while typing.
+  // Keyboard tools hide/restore the mobile navigation; the FAB is not rendered on settings.
   await mobile.getByRole('button', { name: 'Настройки', exact: true }).click();
   await expect(mobile.getByRole('heading', { name: 'Режим аккаунта' })).toBeVisible();
+  assert.equal(await mobile.locator('.add-workout-fab').count(), 0, 'mobile FAB is hidden on settings');
   await mobile.getByLabel('Часовой пояс IANA').focus();
   await expect(mobileMenu).toHaveAttribute('inert', '');
   await expect(mobileMenu).toHaveClass(/nav-hidden/);
@@ -555,8 +849,9 @@ try {
   await nav(mobile, 'Тренировки').click();
   await expect(mobile.getByRole('heading', { name: 'Движение вперёд.' })).toBeVisible();
   await noHorizontalOverflow(mobile, 'mobile workouts');
+  await expect(mobile.locator('.add-workout-fab')).toBeVisible();
   await button(mobile, 'История тренировок').click();
-  const mobileRow = mobile.locator('.activity-row').filter({ hasText: 'Утренний бег' }).first();
+  const mobileRow = mobile.locator('.activity-card').filter({ hasText: 'Утренний бег' }).first();
   await mobileRow.waitFor();
   await mobileRow.click();
   const mobileWorkout = mobile.getByRole('dialog', { name: 'Утренний бег' });
@@ -564,36 +859,83 @@ try {
   const mobilePlot = mobileWorkout.getByTestId('timeline').first();
   await mobilePlot.locator('canvas').first().waitFor();
   await assertSheetChrome(mobileWorkout);
-  assert.equal(await mobileWorkout.locator('input[type=range]').count(), 0, 'mobile activity dialog has no range inputs');
+  await assertNoSliders(mobileWorkout, 'mobile activity dialog');
   await noHorizontalOverflow(mobile, 'mobile activity dialog');
+  await expect(mobile.locator('.add-workout-fab')).toBeHidden();
   await axe(mobile, 'mobile activity dialog');
   await capture(mobile, 'react-workout-mobile');
 
-  // Single-finger scrub: hold shows values, drag changes them, release hides them.
+  // Pinch out on the timeline zooms the time range; reset brings the full range back.
+  const mobileSection = mobileWorkout.getByTestId('timeline-section').first();
+  const mobileRange = mobileSection.getByTestId('chart-range-label');
+  const mobileReset = mobileSection.getByTestId('chart-zoom-reset');
+  const mobileInitialRange = (await mobileRange.innerText()).trim();
+  await expect(mobileReset).toBeDisabled();
   await mobilePlot.scrollIntoViewIfNeeded();
+  await mobile.waitForTimeout(300);
   const mobilePlotBox = await mobilePlot.boundingBox();
   assert.ok(mobilePlotBox, 'mobile chart is visible');
-  const mobileTip = mobileWorkout.getByTestId('chart-tooltip');
-  await expect(mobileTip).toHaveAttribute('aria-hidden', 'true');
-  const chartY = mobilePlotBox.y + Math.min(mobilePlotBox.height * 0.5, 120);
-  await touch.start({ x: mobilePlotBox.x + mobilePlotBox.width * 0.42, y: chartY });
-  await mobile.waitForTimeout(250);
-  await expect(mobileTip).not.toHaveAttribute('aria-hidden', 'true');
-  await expect(mobileTip).toContainText('ЧСС');
-  const mobileTipBefore = await mobileTip.innerText();
-  await touch.move({ x: mobilePlotBox.x + mobilePlotBox.width * 0.6, y: chartY });
-  await mobile.waitForTimeout(250);
-  await expect.poll(async () => mobileTip.innerText()).not.toBe(mobileTipBefore);
-  assert.match(await mobileTip.innerText(), /\d/);
-  await touch.end();
-  await expect(mobileTip).toHaveAttribute('aria-hidden', 'true');
+  const pinchX = mobilePlotBox.x + mobilePlotBox.width / 2;
+  const pinchY = mobilePlotBox.y + mobilePlotBox.height * 0.5;
+  await touch.down({ x: pinchX - 30, y: pinchY }, { x: pinchX + 30, y: pinchY });
+  await delay(120);
+  await touch.move({ x: pinchX - 60, y: pinchY }, { x: pinchX + 60, y: pinchY });
+  await delay(120);
+  await touch.move({ x: pinchX - 100, y: pinchY }, { x: pinchX + 100, y: pinchY });
+  await delay(180);
+  await expect.poll(async () => (await mobileRange.innerText()).trim()).not.toBe(mobileInitialRange);
+  await expect(mobileReset).toBeEnabled();
+  await touch.up();
+  await mobile.waitForTimeout(350);
+  assert.equal(await mobileSection.getByTestId('chart-tooltip').getAttribute('aria-hidden'), 'true', 'pinch does not leave a tooltip open');
+  await mobileReset.click();
+  await expect.poll(async () => (await mobileRange.innerText()).trim()).toBe(mobileInitialRange);
+  await expect(mobileReset).toBeDisabled();
 
-  // Touch swipe up on the chrome closes the bottom sheet and restores focus.
+  // Touch swipe DOWN on the chrome: dragging → armed → closed, focus returns to the row.
   const mobileChromeBox = await mobileWorkout.locator('.sheet-chrome').boundingBox();
   assert.ok(mobileChromeBox, 'mobile sheet chrome is visible');
-  await touch.swipeUp(mobileChromeBox);
+  const touchX = mobileChromeBox.x + mobileChromeBox.width / 2;
+  const touchY = mobileChromeBox.y + mobileChromeBox.height / 2;
+  await touch.down({ x: touchX, y: touchY });
+  for (let step = 1; step <= 4; step++) {
+    await delay(25);
+    await touch.move({ x: touchX, y: touchY + step * 20 });
+  }
+  await expect(mobileWorkout).toHaveClass(/sheet-dragging/);
+  await expect(mobileWorkout).not.toHaveClass(/sheet-armed/);
+  for (let step = 5; step <= 8; step++) {
+    await delay(25);
+    await touch.move({ x: touchX, y: touchY + step * 20 });
+  }
+  await expect(mobileWorkout).toHaveClass(/sheet-armed/);
+  await touch.up();
   await expect(mobileWorkout).toHaveCount(0);
   await expect(mobileRow).toBeFocused();
+  await expect(mobile.locator('.add-workout-fab')).toBeVisible();
+
+  // Mobile FAB menu → plan editor, no overflow, close via Escape.
+  await mobile.locator('.add-workout-fab').click();
+  const mobileFabMenu = mobile.locator('.fab-add-menu');
+  await mobileFabMenu.waitFor();
+  await expect(mobileFabMenu.getByRole('menuitem')).toHaveCount(4);
+  await axe(mobile, 'mobile FAB menu');
+  await capture(mobile, 'react-fab-menu-mobile');
+  await mobileFabMenu.getByRole('menuitem', { name: /Добавить тренировку/ }).click();
+  const mobileEditor = mobile.getByRole('dialog', { name: 'Новая тренировка' });
+  await mobileEditor.waitFor();
+  await expect(mobileEditor.getByTestId('workout-map-list')).toBeVisible();
+  await expect(mobileEditor.locator('.map-card')).toHaveCount(5);
+  await expect(mobileEditor.locator('.workout-bar-seg')).toHaveCount(12);
+  await expect(mobile.locator('.add-workout-fab')).toBeHidden();
+  await assertNoSliders(mobileEditor, 'mobile plan editor');
+  await noHorizontalOverflow(mobile, 'mobile plan editor');
+  await dialogFits(mobileEditor, 'mobile plan editor');
+  await axe(mobile, 'mobile plan editor');
+  await capture(mobile, 'react-plan-editor-mobile');
+  await mobile.keyboard.press('Escape');
+  await expect(mobileEditor).toHaveCount(0);
+  await expect(mobile.locator('.add-workout-fab')).toBeVisible();
 
   // ── Garmin MFA fixture in a non-demo account context ──────────────────────
   stage('account context: Garmin MFA fixture, настройки и отключение сессии');
@@ -645,8 +987,8 @@ try {
 
   assert.deepEqual(failures, [], 'Browser console, page and network errors');
   console.log(`\n✓ G-Sign React UI: все браузерные проверки пройдены (${stages.length} сценариев).`);
-  console.log('  Покрыто: светлая тема, Telegram bridge, обзор/виджеты/Radix tooltip, press-only графики, модалки (swipe/Escape/overlay/фокус/вложенный Confirm), GitHub-heatmap, ActivityDialog, редактор плана/PlanDialog/FIT/completion, coaching, настройки и Garmin MFA, mobile touch-сценарии.');
-  console.log('  axe-core (wcag2a/wcag2aa/wcag21a/wcag21aa): 0 нарушений; ошибок консоли/сети: 0.');
+  console.log('  Покрыто: тёмная тема, Telegram bridge, обзор/виджеты/tooltip, zoom кнопками + press-only графики, свайп модалок вниз (mouse/touch, armed, heading/chrome), overlay/Escape/фокус, вложенные Confirm, FAB-меню и создание плана, sport-tinted карточки/эмодзи, G-Sign-метка и 12 этапов, свёрнутая карта плана и actions FAB, FIT/completion/удаление, heatmap, coaching, настройки и Garmin MFA, mobile pinch/touch-сценарии.');
+  console.log('  axe-core (wcag2a/wcag2aa/wcag21a/wcag21aa): 0 нарушений, в т.ч. с открытыми FAB/actions меню и PlanDialog/ActivityDialog; ошибок консоли/сети: 0.');
   console.log(`  Скриншоты: ${screenshots ?? 'выключены (G_SIGN_SCREENSHOTS не задан)'}.`);
 } catch (error) {
   console.error(`\n✗ Browser test failed at stage: ${stageName}`);

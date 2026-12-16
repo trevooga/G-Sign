@@ -7,6 +7,7 @@ import { fmt } from './format';
 import { Button, Field, Form } from './ui';
 import { criteria, criterionUnits, durationText, equipment, kinds, newCriterion, newStep, newTarget, paceText,
   sportFields, stepCount, strokes, targets, targetText, targetUnits, template, timedSeconds } from './workout-model';
+import { WorkoutBar } from './workout-bar';
 
 type DraftStep = Omit<Step, 'steps'> & { key: number; steps?: DraftStep[] };
 let nextStepKey = 0;
@@ -198,10 +199,13 @@ function findStep(steps: Step[], target: string, prefix = ''): Step | undefined 
   return undefined;
 }
 
-export function WorkoutPreview({ workout, selectedKey, onSelect }: {
-  workout: Workout; selectedKey?: number; onSelect?: (key: number) => void;
+export function WorkoutPreview({ workout, selectedKey, onSelect, collapsible = false, defaultOpen = false }: {
+  workout: Workout; selectedKey?: number; onSelect?: (key: number) => void; collapsible?: boolean; defaultOpen?: boolean;
 }) {
   const [selected, setSelected] = useState('');
+  const [openOverride, setOpenOverride] = useState<boolean | null>(null);
+  // Без collapsible карта всегда полная; с collapsible по умолчанию свёрнута (defaultOpen — исключение).
+  const expanded = !collapsible || (openOverride ?? defaultOpen);
   const first = workout.steps[0];
   const activeKey = (onSelect ? (selectedKey == null ? '' : String(selectedKey)) : selected) || (first ? stepKeyOf(first, '0') : '');
   const active = findStep(workout.steps, activeKey);
@@ -251,23 +255,36 @@ export function WorkoutPreview({ workout, selectedKey, onSelect }: {
     });
   }
   if (!workout.steps.length) return null;
-  return <div className="workout-preview stack">
+  const hint = !collapsible
+    ? (onSelect ? 'Нажмите на этап — шаг откроется в редакторе' : 'Нажмите на этап, чтобы увидеть подробности')
+    : expanded
+      ? 'Нажмите на этап, чтобы увидеть подробности'
+      : 'Пропорциональная полоса этапов — разверните, чтобы увидеть карточки';
+  return <div className={`workout-preview stack ${collapsible ? 'is-collapsible' : ''} ${expanded ? 'is-expanded' : 'is-collapsed'}`}>
     <div className="workout-map" data-testid="workout-map">
       <div className="workout-map-head">
         <div className="workout-map-title">
           <span className="workout-map-icon" aria-hidden="true"><Route size={18} /></span>
           <div>
             <h3 className="workout-map-heading">Карта тренировки</h3>
-            <p className="workout-map-hint">{onSelect ? 'Нажмите на этап — шаг откроется в редакторе' : 'Нажмите на этап, чтобы увидеть подробности'}</p>
+            <p className="workout-map-hint">{hint}</p>
           </div>
         </div>
-        <span className="workout-map-count"><strong>{total}</strong> {plural(total, 'этап', 'этапа', 'этапов')}</span>
+        <div className="workout-map-tools">
+          <span className="workout-map-count"><strong>{total}</strong> {plural(total, 'этап', 'этапа', 'этапов')}</span>
+          {collapsible && <button type="button" className="workout-map-toggle" aria-expanded={expanded}
+            onClick={() => setOpenOverride(!expanded)}>
+            {expanded ? 'Свернуть карту' : 'Развернуть карту'}
+            <ChevronDown size={16} aria-hidden="true" />
+          </button>}
+        </div>
       </div>
-      <div className="workout-map-list" role="group" aria-label="Схема этапов тренировки">
+      <WorkoutBar workout={workout} className="workout-map-bar" showLegend />
+      {expanded && <div className="workout-map-list" data-testid="workout-map-list" role="group" aria-label="Схема этапов тренировки">
         {renderSteps(workout.steps)}
-      </div>
+      </div>}
     </div>
-    {active && <div className="preview-readout" aria-live="polite">
+    {expanded && active && <div className="preview-readout" aria-live="polite">
       <div className="preview-readout-head">
         <span className={`preview-kind wk-kind-${active.kind}`}>{kinds[active.kind] ?? active.kind}</span>
         <strong>{active.name || kinds[active.kind] || active.kind}</strong>
@@ -296,6 +313,7 @@ export function PlanEditor({ initial, today, timezone, save, coaching = false }:
   const seconds = timedSeconds(workout.steps);
   const payload = { ...plan, workout, minutes: plan.minutes || (seconds == null ? 0 : Math.min(1440, Math.ceil(seconds / 60))) };
   return <Form submit={initial.id && !coaching ? 'Сохранить изменения' : coaching ? 'Отправить предложение' : 'Сохранить тренировку'} onSubmit={() => save(payload)}>
+    <div className="workout-editor">
     <div className="form-grid">
       <Field label="Название"><input value={plan.title} required maxLength={120} onChange={e => patch({ title: e.target.value })} /></Field>
       <Field label="Дата"><input type="date" value={plan.date} required onChange={e => patch({ date: e.target.value })} /></Field>
@@ -310,11 +328,12 @@ export function PlanEditor({ initial, today, timezone, save, coaching = false }:
       <Button onClick={() => setSteps(template(false).map(draftStep))}>Ровный бег в зоне 2</Button>
     </div>}
     <div className="split workout-section-head"><h3>Этапы тренировки</h3><span className="pill">{stepCount(workout.steps)} / 100{seconds == null ? '' : ` · ${fmt(seconds / 60)} мин`}</span></div>
-    <WorkoutPreview workout={{ ...workout, steps }} selectedKey={selected} onSelect={setSelected} />
+    <WorkoutPreview workout={{ ...workout, steps }} selectedKey={selected} onSelect={setSelected} collapsible={false} />
     <StepList steps={steps} update={setSteps} {...{ sport, selected }} select={setSelected} />
     <Field label="Заметки к тренировке"><textarea value={plan.notes} rows={3} maxLength={2000} onChange={e => patch({ notes: e.target.value })} /></Field>
     {!coaching && <Forecast plan={payload} {...{ today, timezone }} />}
     <p className="muted text-sm">Доступность целей и условий зависит от модели часов.</p>
+    </div>
   </Form>;
 }
 

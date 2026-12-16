@@ -14,14 +14,30 @@ import { Modal, Result } from './ui';
 const STEP_GOAL = 10_000;
 
 const TONES = {
-  steps: '#759f1d',
-  sleep: '#6b58c7',
-  battery: '#7c9f23',
-  averageHr: '#168f8c',
-  restingHr: '#c95268',
-  calories: '#c4862d',
-  hrv: '#a86a22',
+  steps: '#b3d069',
+  sleep: '#9aa6bd',
+  battery: '#9eb27f',
+  averageHr: '#8faeaa',
+  restingHr: '#b89ba1',
+  calories: '#b8a682',
+  hrv: '#aaa0b8',
 } as const;
+
+const SLEEP_PHASES = [
+  { key: 'deep_seconds', label: 'Глубокий', color: '#7f8ea9' },
+  { key: 'light_seconds', label: 'Лёгкий', color: '#9aa7bd' },
+  { key: 'rem_seconds', label: 'REM', color: '#aca6c4' },
+  { key: 'awake_seconds', label: 'Бодрствование', color: '#bda98a' },
+] as const;
+
+const SPORT_EMOJI: Record<string, string> = {
+  running: '🏃',
+  cycling: '🚴',
+  swimming: '🏊',
+  training: '🏋️',
+  walking: '🚶',
+  generic: '🏅',
+};
 
 type Tip = {
   date: string;
@@ -169,7 +185,7 @@ function Sparkline({ id, values, color }: { id: string; values: (number | null |
         <path className="widget-spark-line" d={spark.path} pathLength={1} fill="none" stroke={color} strokeWidth="2.2"
           strokeLinecap="round" strokeLinejoin="round" vectorEffect="non-scaling-stroke" />
         {spark.last && <circle className="widget-spark-dot" cx={spark.last.x} cy={spark.last.y} r="2.8" fill={color}
-          stroke="#fff" strokeWidth="1.6" vectorEffect="non-scaling-stroke" />}
+          vectorEffect="non-scaling-stroke" />}
       </svg>
     </span>
   );
@@ -191,8 +207,8 @@ function ProgressRing({ percent, reduced, label }: { percent: number | null; red
       <svg viewBox="0 0 84 84" role="presentation" focusable="false">
         <defs>
           <linearGradient id={gradient} x1="0" y1="0" x2="1" y2="1">
-            <stop offset="0" stopColor="#c3ee68" />
-            <stop offset="1" stopColor="#76a31f" />
+            <stop offset="0" stopColor="#bfd873" />
+            <stop offset="1" stopColor="#7e9a3f" />
           </linearGradient>
         </defs>
         <circle className="widget-ring-track" cx="42" cy="42" r={radius} />
@@ -208,13 +224,7 @@ function ProgressRing({ percent, reduced, label }: { percent: number | null; red
 }
 
 function SleepBar({ day }: { day?: Day }) {
-  const phases = [
-    { key: 'deep_seconds', label: 'Глубокий', color: '#5b4bb2' },
-    { key: 'light_seconds', label: 'Лёгкий', color: '#8c7cda' },
-    { key: 'rem_seconds', label: 'REM', color: '#a999ee' },
-    { key: 'awake_seconds', label: 'Бодрствование', color: '#f2b95e' },
-  ] as const;
-  const parts = phases.map(phase => ({ ...phase, seconds: Math.max(0, day?.[phase.key] ?? 0) }));
+  const parts = SLEEP_PHASES.map(phase => ({ ...phase, seconds: Math.max(0, day?.[phase.key] ?? 0) }));
   const total = parts.reduce((sum, part) => sum + part.seconds, 0);
   if (!total) return <span className="widget-nodata">Нет данных о фазах сна</span>;
   return (
@@ -390,12 +400,7 @@ export function Overview({ data, onSleep, onWorkouts, openPlan, light }: {
               value: sleepSeconds == null ? 'Нет данных' : hours(sleepSeconds),
               note: sleepScore == null ? 'Оценка сна пока недоступна.' : `Оценка сна ${fmt(sleepScore)} из 100.`,
               avg: avgSleep == null ? undefined : `Среднее за ${historyLabel} — ${hours(Math.round(avgSleep))}.`,
-              phases: [
-                { label: 'Глубокий', value: hours(night?.deep_seconds), color: '#5b4bb2' },
-                { label: 'Лёгкий', value: hours(night?.light_seconds), color: '#8c7cda' },
-                { label: 'REM', value: hours(night?.rem_seconds), color: '#a999ee' },
-                { label: 'Бодрствование', value: hours(night?.awake_seconds), color: '#f2b95e' },
-              ],
+              phases: SLEEP_PHASES.map(phase => ({ label: phase.label, value: hours(night?.[phase.key]), color: phase.color })),
             }}>
             <span className="widget-value">{sleepCount == null ? '—' : hours(sleepCount * 60)}</span>
             <span className="widget-caption">{sleepScore == null ? 'Нет данных о сне' : `Оценка сна ${fmt(sleepScore)} / 100`}</span>
@@ -512,15 +517,19 @@ export function Overview({ data, onSleep, onWorkouts, openPlan, light }: {
             <div className="upcoming-list">
               {upcoming.map((plan, index) => {
                 const isToday = plan.date === data.today_date;
-                const sport = plan.workout?.sport ? sportNames[sportKey(plan.workout.sport)] : plan.kind === 'race' ? 'Соревнование' : null;
+                const sportKind = sportKey(plan.workout?.sport);
+                const isRace = plan.kind === 'race';
+                const sport = plan.workout?.sport ? sportNames[sportKind] : isRace ? 'Соревнование' : null;
+                const emoji = isRace ? '🏅' : SPORT_EMOJI[sportKind] ?? '🏅';
                 const day = plan.date.slice(8, 10).replace(/^0/, '');
                 const month = dateText(plan.date, { month: 'short' }).replace('.', '').toUpperCase();
                 const timing = `${isToday ? 'сегодня' : dateText(plan.date)}${plan.time ? ` в ${plan.time}` : ''}${plan.minutes ? `, ${plan.minutes} мин` : ''}`;
                 return (
                   <button type="button" key={plan.id} className="upcoming-item" onClick={() => openPlan(plan)}
-                    style={{ animationDelay: `${260 + index * 70}ms` }}>
+                    style={{ animationDelay: `${260 + index * 70}ms` }} data-sport={sportKind} data-race={isRace ? 'true' : undefined}>
                     <span className="upcoming-date" aria-hidden="true">
-                      <strong>{day}</strong><span>{month}</span>
+                      <span className="upcoming-emoji">{emoji}</span>
+                      <strong>{day}</strong><span className="upcoming-month">{month}</span>
                     </span>
                     <span className="upcoming-copy">
                       <span className="upcoming-tags">

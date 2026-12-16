@@ -5,6 +5,7 @@ import { Activity, Dumbbell, LayoutGrid, MoonStar, RefreshCw, Settings2, UserRou
 import { setNonce } from 'get-nonce';
 import { api, telegram, useResource, type Activity as ActivityType, type Dashboard, type Plan, type Status } from './api';
 import { ActivityDialog } from './activity';
+import { AddWorkoutFab } from './add-workout';
 import { Coaching } from './coaching';
 import { ProfilePage, SleepPage } from './dashboard';
 import { Overview } from './overview';
@@ -13,6 +14,7 @@ import { SettingsPage } from './garmin';
 import { scrollIntent } from './navigation';
 import { ActionButton, Button, editable, KeyboardTools, Result } from './ui';
 import { PlanDialog, PlanEditorDialog, Workouts } from './workouts';
+import { newPlan } from './workout-model';
 import './styles.css';
 import './liquid-glass.css';
 import './overview.css';
@@ -20,6 +22,7 @@ import './charts.css';
 import './heatmap.css';
 import './workout.css';
 import './sheet.css';
+import './workouts.css';
 
 const nonce = document.querySelector<HTMLMetaElement>('meta[property="csp-nonce"]')?.nonce;
 if (nonce) setNonce(nonce);
@@ -40,16 +43,16 @@ const readPage = (): Page => {
 };
 
 function useTelegramTheme() {
-  const [light, setLight] = useState(true);
+  const [light, setLight] = useState(false);
   useEffect(() => {
     const active = telegram();
     const root = document.documentElement;
     const update = () => {
       const inTelegram = !!active?.initData;
-      const day = true;
+      const day = false;
       setLight(day);
       root.dataset.theme = day ? 'light' : 'dark';
-      const background = day ? '#eef5ef' : '#10101b';
+      const background = '#0f1210';
       document.querySelector('meta[name=theme-color]')?.setAttribute('content', background);
       if (inTelegram) {
         if (active?.isVersionAtLeast?.('6.9')) active.setHeaderColor?.(background);
@@ -315,10 +318,13 @@ function App() {
       {data && plan && (plan.edit ? <PlanEditorDialog key={`edit-${plan.plan.id}`} initial={plan.plan} data={data} change={change} close={() => setPlan(undefined)} />
         : <PlanDialog key={plan.plan.id} plan={plan.plan} data={data} {...{ change, openActivity }} edit={editPlan} close={() => setPlan(undefined)} />)}
       {data && activity && <ActivityDialog key={activity.path ?? activity.activity.id} {...activity} timezone={data.settings.timezone}
-        demo={data.status.demo} light={light} close={() => setActivity(undefined)} />}
+        plans={data.plans ?? []} demo={data.status.demo} light={light} close={() => setActivity(undefined)} />}
+      {data && page !== 'settings' && <AddWorkoutFab
+        onWorkout={() => editPlan(newPlan(data.today_date, 'running', 'workout'))}
+        onRace={() => editPlan(newPlan(data.today_date, 'running', 'race'))} />}
     </div>
   </>;
 }
 
-document.documentElement.dataset.theme = 'light';
+document.documentElement.dataset.theme = 'dark';
 createRoot(document.getElementById('root')!).render(<MotionConfig reducedMotion="user"><App /></MotionConfig>);

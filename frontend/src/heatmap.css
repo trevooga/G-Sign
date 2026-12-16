@@ -1,20 +1,43 @@
 /* heatmap.css — GitHub-style activity calendar.
    Loaded after styles.css and liquid-glass.css, so it owns every .heat-* rule. */
 
-:root {
-  --heat-0: rgba(255, 255, 255, .055);
-  --heat-0-border: rgba(255, 255, 255, .14);
-  --heat-1: #2e4a18;
-  --heat-2: #456d20;
-  --heat-3: #64992d;
-  --heat-4: #99d15e;
-  --heat-outline: #b7e27b;
-  --heat-today: #d5f5a8;
-  --heat-border-subtle: rgba(255, 255, 255, .07);
-  --heat-tip-border: rgba(255, 255, 255, .16);
-  --heat-tip-shadow: 0 16px 38px rgba(0, 0, 0, .5), 0 2px 7px rgba(0, 0, 0, .24), inset 0 1px 0 rgba(255, 255, 255, .14);
+/* Dark strict grey-olive theme. Values are explicit so the calendar stays dark
+   even while the surrounding liquid-glass layer is still being themed. */
+:root,
+[data-theme="dark"] {
+  /* Five step levels: a quiet olive ramp; the bright lime is reserved for 10k+. */
+  --heat-0: rgba(255, 255, 255, .06);
+  --heat-0-border: rgba(255, 255, 255, .11);
+  --heat-1: #26311f;
+  --heat-2: #3a4a2a;
+  --heat-3: #566c34;
+  --heat-4: #8ca548;
+  --heat-border-subtle: rgba(255, 255, 255, .05);
+
+  /* Labels, legend, focus / today accents */
+  --heat-label: #9aa59d;
+  --heat-outline: #a5c45a;
+  --heat-today: #a5c45a;
+
+  /* Surfaces owned by the calendar (the card itself is styled by liquid-glass) */
+  --heat-gutter-bg: #171b19;
+  --heat-select-bg: #121614;
+  --heat-select-border: rgba(255, 255, 255, .14);
+  --heat-select-text: #e7ebe6;
+  --heat-empty-bg: rgba(255, 255, 255, .025);
+  --heat-empty-border: rgba(255, 255, 255, .12);
+  --heat-empty-text: #e7ebe6;
+  --heat-scrollbar: rgba(255, 255, 255, .24);
+
+  /* Floating dark glass tooltip */
+  --heat-tip-bg: linear-gradient(150deg, rgba(32, 39, 35, .94) 0%, rgba(16, 20, 18, .94) 100%);
+  --heat-tip-border: rgba(255, 255, 255, .14);
+  --heat-tip-text: #e7ebe6;
+  --heat-tip-muted: #9aa59d;
+  --heat-tip-shadow: 0 20px 46px rgba(0, 0, 0, .58), 0 3px 10px rgba(0, 0, 0, .36), inset 0 1px 0 rgba(255, 255, 255, .09);
 }
 
+/* Light fallback, kept so the component still works if the app switches back. */
 [data-theme="light"] {
   --heat-0: rgba(20, 35, 29, .07);
   --heat-0-border: rgba(20, 35, 29, .12);
@@ -22,10 +45,22 @@
   --heat-2: #b8dc7f;
   --heat-3: #91c952;
   --heat-4: #65a82c;
+  --heat-border-subtle: rgba(20, 35, 29, .07);
+  --heat-label: #566c63;
   --heat-outline: #3f7a16;
   --heat-today: #3f7a16;
-  --heat-border-subtle: rgba(20, 35, 29, .07);
+  --heat-gutter-bg: #fafcfa;
+  --heat-select-bg: #faf8fe;
+  --heat-select-border: #827995;
+  --heat-select-text: #211e33;
+  --heat-empty-bg: rgba(250, 248, 254, .7);
+  --heat-empty-border: #dcd7e9;
+  --heat-empty-text: #211e33;
+  --heat-scrollbar: rgba(130, 121, 149, .55);
+  --heat-tip-bg: linear-gradient(150deg, rgba(255, 255, 255, .92) 0%, rgba(255, 255, 255, .72) 100%);
   --heat-tip-border: rgba(255, 255, 255, .78);
+  --heat-tip-text: #14231d;
+  --heat-tip-muted: #566c63;
   --heat-tip-shadow: 0 16px 38px rgba(20, 35, 29, .2), 0 2px 7px rgba(20, 35, 29, .08), inset 0 1px 0 rgba(255, 255, 255, .7);
 }
 
@@ -50,16 +85,26 @@
   min-height: 38px;
   padding: 5px 10px;
   border-radius: 11px;
-  border: 1px solid var(--outline);
-  background: var(--field);
-  color: var(--ink);
+  border: 1px solid var(--heat-select-border);
+  background: var(--heat-select-bg);
+  color: var(--heat-select-text);
+  color-scheme: dark;
   font-size: .86rem;
   font-weight: 640;
   font-variant-numeric: tabular-nums;
 }
 
 .heat-card .heat-year select:hover {
-  border-color: var(--accent);
+  border-color: var(--heat-outline);
+}
+
+.heat-card .heat-year select:focus-visible {
+  outline: 2px solid var(--heat-outline);
+  outline-offset: 2px;
+}
+
+[data-theme="light"] .heat-card .heat-year select {
+  color-scheme: light;
 }
 
 /* ── Scroller ───────────────────────────────────────────────────────────── */
@@ -75,7 +120,7 @@
   scroll-padding-left: calc(var(--gutter) + 8px);
   padding: 4px 4px 9px 0;
   scrollbar-width: thin;
-  scrollbar-color: var(--outline) transparent;
+  scrollbar-color: var(--heat-scrollbar) transparent;
 }
 
 .heat-card .heat-scroll::-webkit-scrollbar {
@@ -83,7 +128,7 @@
 }
 
 .heat-card .heat-scroll::-webkit-scrollbar-thumb {
-  background: color-mix(in srgb, var(--outline) 55%, transparent);
+  background: var(--heat-scrollbar);
   border-radius: 99px;
 }
 
@@ -112,10 +157,10 @@
   box-sizing: border-box;
   margin: 0;
   padding: 20px 7px 0 0;
-  /* --surface is translucent in the glass theme; stacking it over the canvas
-     gives an opaque strip so the grid never bleeds through the gutter. */
-  background: linear-gradient(var(--surface), var(--surface)), var(--canvas);
-  color: var(--muted);
+  /* Opaque graphite strip (matches the dark card) so the grid never bleeds
+     through the sticky gutter while it scrolls underneath. */
+  background: var(--heat-gutter-bg);
+  color: var(--heat-label);
   font-size: 10px;
   font-weight: 580;
   line-height: var(--cell);
@@ -157,7 +202,7 @@
 .heat-card .heat-month {
   position: absolute;
   top: 0;
-  color: var(--muted);
+  color: var(--heat-label);
   font-size: 11px;
   font-weight: 580;
   line-height: 20px;
@@ -275,14 +320,14 @@
   align-items: center;
   flex-wrap: wrap;
   gap: 4px;
-  color: var(--muted);
+  color: var(--heat-label);
   font-size: .75rem;
 }
 
 .heat-card .heat-legend-word {
   display: inline;
   margin-inline: 2px;
-  color: var(--muted);
+  color: var(--heat-label);
   font-size: .75rem;
   font-weight: 560;
   line-height: 1.4;
@@ -297,7 +342,7 @@
 }
 
 .heat-card .heat-legend-note {
-  color: var(--muted);
+  color: var(--heat-label);
   font-size: .71rem;
   letter-spacing: .01em;
   font-variant-numeric: tabular-nums;
@@ -311,18 +356,20 @@
   gap: 5px;
   margin: 2px 0;
   padding: clamp(24px, 6vw, 40px) 16px;
-  border: 1px dashed var(--line);
+  border: 1px dashed var(--heat-empty-border);
   border-radius: 16px;
-  background: color-mix(in srgb, var(--field) 70%, transparent);
+  background: var(--heat-empty-bg);
   text-align: center;
 }
 
 .heat-card .heat-empty p {
+  color: var(--heat-empty-text);
   font-weight: 650;
   letter-spacing: -.01em;
 }
 
 .heat-card .heat-empty span {
+  color: var(--heat-label);
   font-size: .82rem;
 }
 
@@ -338,11 +385,11 @@
   padding: 9px 13px 10px;
   border-radius: 13px;
   border: 1px solid var(--heat-tip-border);
-  background: linear-gradient(150deg, color-mix(in srgb, var(--surface) 88%, transparent), color-mix(in srgb, var(--surface) 64%, transparent));
-  -webkit-backdrop-filter: blur(20px) saturate(1.7);
-  backdrop-filter: blur(20px) saturate(1.7);
+  background: var(--heat-tip-bg);
+  -webkit-backdrop-filter: blur(20px) saturate(1.25);
+  backdrop-filter: blur(20px) saturate(1.25);
   box-shadow: var(--heat-tip-shadow);
-  color: var(--ink);
+  color: var(--heat-tip-text);
   pointer-events: none;
   text-align: center;
   font-variant-numeric: tabular-nums;
@@ -355,7 +402,7 @@
 }
 
 .heat-tooltip-date {
-  color: var(--muted);
+  color: var(--heat-tip-muted);
   font-size: .72rem;
   font-weight: 600;
   letter-spacing: .01em;
@@ -367,7 +414,7 @@
   align-items: center;
   justify-content: center;
   gap: 6px;
-  color: var(--ink);
+  color: var(--heat-tip-text);
   font-size: .9rem;
   font-weight: 720;
   white-space: nowrap;

@@ -103,7 +103,7 @@ const SHEET_NO_DRAG = 'button, a, input, textarea, select, label, summary, [cont
 
 type SheetDrag = { pointerId: number; startY: number; samples: { y: number; time: number }[] };
 
-export function Modal({ title, description, children, close, wide = false }: { title: string; description?: string; children: ReactNode; close: () => void; wide?: boolean }) {
+export function Modal({ title, description, children, close, wide = false, fab }: { title: string; description?: string; children: ReactNode; close: () => void; wide?: boolean; fab?: ReactNode }) {
   const reduced = useReducedMotion();
   const returnTo = useRef(document.activeElement);
   const heading = useRef<HTMLHeadingElement>(null);
@@ -130,7 +130,7 @@ export function Modal({ title, description, children, close, wide = false }: { t
     setDragging(false);
     setArmed(false);
     setOpen(false);
-    const offscreen = -(Math.max(window.innerHeight, 480) + 32);
+    const offscreen = Math.max(window.innerHeight, 480) + 32;
     if (reduced) y.set(offscreen);
     else animate(y, offscreen, { duration: .3, ease: [0.22, 1, 0.36, 1] });
   }
@@ -153,9 +153,9 @@ export function Modal({ title, description, children, close, wide = false }: { t
     state.samples.push({ y: event.clientY, time: event.timeStamp || performance.now() });
     if (state.samples.length > 12) state.samples.shift();
     const dy = event.clientY - state.startY;
-    const offset = dy < 0 ? dy : Math.min(dy * .2, 28);
+    const offset = dy > 0 ? dy : Math.max(dy * .2, -28);
     y.set(offset);
-    const nextArmed = offset <= -SHEET_CLOSE_DISTANCE;
+    const nextArmed = offset >= SHEET_CLOSE_DISTANCE;
     if (nextArmed !== armed) setArmed(nextArmed);
     event.preventDefault();
   }
@@ -172,19 +172,19 @@ export function Modal({ title, description, children, close, wide = false }: { t
     const time = event.timeStamp || performance.now();
     state.samples.push({ y: event.clientY, time });
     const recent = state.samples.filter(sample => time - sample.time <= 140);
-    let upwardVelocity = 0;
+    let downwardVelocity = 0;
     if (recent.length > 1) {
       const first = recent[0];
       const elapsed = time - first.time;
-      if (elapsed > 0) upwardVelocity = (first.y - event.clientY) / elapsed;
+      if (elapsed > 0) downwardVelocity = (event.clientY - first.y) / elapsed;
     } else if (state.samples.length > 1) {
       // Very sparse pointer events (busy main thread): fall back to the gesture average.
       const first = state.samples[0];
       const elapsed = time - first.time;
-      if (elapsed > 0) upwardVelocity = (first.y - event.clientY) / elapsed;
+      if (elapsed > 0) downwardVelocity = (event.clientY - first.y) / elapsed;
     }
     const offset = y.get();
-    const shouldClose = !cancelled && (offset <= -SHEET_CLOSE_DISTANCE || (offset < 0 && upwardVelocity > SHEET_CLOSE_VELOCITY));
+    const shouldClose = !cancelled && (offset >= SHEET_CLOSE_DISTANCE || (offset > 0 && downwardVelocity > SHEET_CLOSE_VELOCITY));
     if (shouldClose) { beginClose(); return; }
     if (reduced) y.set(0);
     else animate(y, 0, { type: 'spring', stiffness: 460, damping: 36, mass: .9 });
@@ -198,7 +198,7 @@ export function Modal({ title, description, children, close, wide = false }: { t
         <Dialog.Content asChild forceMount
           onOpenAutoFocus={event => { event.preventDefault(); heading.current?.focus(); }}
           onCloseAutoFocus={event => { event.preventDefault(); if (returnTo.current instanceof HTMLElement) returnTo.current.focus({ preventScroll: true }); }}>
-          <motion.div className={`dialog ${wide ? 'dialog-wide' : ''} ${dragging ? 'sheet-dragging' : ''} ${armed ? 'sheet-armed' : ''} ${closing ? 'sheet-closing' : ''}`}
+          <motion.div className={`dialog ${wide ? 'dialog-wide' : ''} ${fab ? 'has-fab' : ''} ${dragging ? 'sheet-dragging' : ''} ${armed ? 'sheet-armed' : ''} ${closing ? 'sheet-closing' : ''}`}
             style={{ y }} initial={{ opacity: 0, scale: reduced ? 1 : .97 }} animate={{ opacity: 1, scale: 1 }}
             exit={{ opacity: 0, transition: { duration: reduced ? 0 : .3, ease: [0.22, 1, 0.36, 1] } }}
             transition={{ duration: reduced ? 0 : .3, ease: [0.22, 1, 0.36, 1] }}>
@@ -207,7 +207,7 @@ export function Modal({ title, description, children, close, wide = false }: { t
               onLostPointerCapture={event => finishDrag(event, true)}>
               <div className="sheet-chrome">
                 <span className="sheet-grabber" aria-hidden="true" />
-                <span className="sheet-dismiss-hint">Потяните вверх, чтобы закрыть</span>
+                <span className="sheet-dismiss-hint">Потяните вниз, чтобы закрыть</span>
               </div>
               <header className="dialog-heading"><div><Dialog.Title tabIndex={-1} ref={heading}>{title}</Dialog.Title>
                 <Dialog.Description className={description ? 'muted' : 'sr-only'}>{description || title}</Dialog.Description></div>
@@ -215,6 +215,7 @@ export function Modal({ title, description, children, close, wide = false }: { t
             </div>
             <div className="dialog-body stack">{children}</div>
             <KeyboardTools />
+            {fab && <div className="dialog-fab">{fab}</div>}
           </motion.div>
         </Dialog.Content>
         </div>
