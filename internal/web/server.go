@@ -3,7 +3,6 @@ package web
 import (
 	"context"
 	"database/sql"
-	"embed"
 	"encoding/json"
 	"errors"
 	"fmt"
@@ -14,7 +13,6 @@ import (
 	"g-sign/internal/telegram"
 	"g-sign/internal/workout"
 	"io"
-	"io/fs"
 	"log/slog"
 	"net/http"
 	"net/url"
@@ -23,13 +21,11 @@ import (
 	"time"
 )
 
-//go:embed assets/*
-var assets embed.FS
-
 func Handler(a *app.App) http.Handler {
 	mux := http.NewServeMux()
-	files, _ := fs.Sub(assets, "assets")
-	mux.Handle("/", http.FileServer(http.FS(files)))
+	mux.HandleFunc("GET /{$}", serveFrontend)
+	mux.Handle("GET /assets/{file}", frontendAssets)
+	mux.Handle("GET /icon.svg", frontendAssets)
 	mux.HandleFunc("GET /health", func(w http.ResponseWriter, r *http.Request) { reply(w, 200, map[string]string{"status": "ok"}) })
 	api := http.NewServeMux()
 	coachingRoutes(api, a)
@@ -340,7 +336,7 @@ func Handler(a *app.App) http.Handler {
 		w.Header().Set("Cache-Control", "no-store")
 		w.Header().Set("X-Content-Type-Options", "nosniff")
 		w.Header().Set("Referrer-Policy", "no-referrer")
-		w.Header().Set("Content-Security-Policy", "default-src 'self'; script-src 'self' https://telegram.org; style-src 'self'; connect-src 'self'; img-src 'self' data: https://t.me https://*.telegram.org https://*.telegram-cdn.org https://tile.openstreetmap.org; object-src 'none'; base-uri 'none'; form-action 'self'; frame-ancestors https://web.telegram.org https://*.telegram.org")
+		setFrontendCSP(w, "")
 		mux.ServeHTTP(w, r)
 	})
 }

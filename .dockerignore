@@ -1,6 +1,9 @@
 .git
 data
 bin
+.work
+frontend/node_modules
+internal/web/dist
 .env
 *.db
 *.db-shm
