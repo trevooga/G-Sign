@@ -309,8 +309,9 @@ try {
   await expect(widgetTooltip).toBeVisible();
   await expect(widgetTooltip).toContainText('Шаги сегодня');
   await expect(widgetTooltip).toContainText('Открыть годовой тренд шагов');
-  const widgetBox = await stepsWidget.boundingBox();
-  await desktop.mouse.move(widgetBox.x + widgetBox.width / 2, widgetBox.y + widgetBox.height + 200, { steps: 15 });
+  // Leave the widget grid without hovering another tooltip trigger.
+  const brandBox = await desktop.locator('.brand').boundingBox();
+  await desktop.mouse.move(brandBox.x + 10, brandBox.y + 10, { steps: 20 });
   await expect(widgetTooltip).toHaveCount(0);
   await stepsWidget.focus();
   await expect(widgetTooltip).toBeVisible();
@@ -784,7 +785,7 @@ try {
   await expect(mobileHeat).toBeVisible();
   await noHorizontalOverflow(mobile, 'mobile profile');
   const heatScroll = mobile.locator('.heat-scroll');
-  await heatScroll.scrollIntoViewIfNeeded();
+  await heatScroll.evaluate(node => node.scrollIntoView({ block: 'center' }));
   await mobile.waitForTimeout(350);
   const heatScrollStart = await heatScroll.evaluate(node => ({ left: node.scrollLeft, scrollWidth: node.scrollWidth, clientWidth: node.clientWidth }));
   assert.ok(heatScrollStart.scrollWidth > heatScrollStart.clientWidth, 'heatmap scrolls horizontally inside its own scroller');
@@ -811,7 +812,7 @@ try {
   await mobile.evaluate(() => window.scrollTo(0, 0));
   await expect(mobile.locator('#heat-tooltip')).toHaveCount(0);
   const activeHeat = mobile.locator('button.heat-square[tabindex="0"]');
-  await activeHeat.scrollIntoViewIfNeeded();
+  await activeHeat.evaluate(node => node.scrollIntoView({ block: 'center', inline: 'center' }));
   await mobile.waitForTimeout(350);
   let activeHeatBox = await activeHeat.boundingBox();
   const mobileFabBox = await mobile.locator('.add-workout-fab').boundingBox();

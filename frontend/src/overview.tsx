@@ -3,7 +3,7 @@ import * as Tooltip from '@radix-ui/react-tooltip';
 import { motion, useReducedMotion } from 'motion/react';
 import {
   Activity as Pulse, ArrowRight, ArrowUpRight, BatteryCharging, CalendarPlus, Clock, Flame, Footprints,
-  HeartPulse, Info, MoonStar, Sparkles, Timer,
+  HeartPulse, MoonStar, Sparkles, Timer,
 } from 'lucide-react';
 import { api, type Dashboard, type Day, type Detail, type Plan, type ProfileStats } from './api';
 import { sportKey, sportNames, type OpenActivity } from './activity';
@@ -14,9 +14,9 @@ import { Modal, Result } from './ui';
 const STEP_GOAL = 10_000;
 
 const TONES = {
-  steps: '#b3d069',
+  steps: '#e6bfa0',
   sleep: '#9aa6bd',
-  battery: '#9eb27f',
+  battery: '#e4bb99',
   averageHr: '#8faeaa',
   restingHr: '#b89ba1',
   calories: '#b8a682',
@@ -207,8 +207,8 @@ function ProgressRing({ percent, reduced, label }: { percent: number | null; red
       <svg viewBox="0 0 84 84" role="presentation" focusable="false">
         <defs>
           <linearGradient id={gradient} x1="0" y1="0" x2="1" y2="1">
-            <stop offset="0" stopColor="#bfd873" />
-            <stop offset="1" stopColor="#7e9a3f" />
+            <stop offset="0" stopColor="#e9c9ae" />
+            <stop offset="1" stopColor="#ffd7ac" />
           </linearGradient>
         </defs>
         <circle className="widget-ring-track" cx="42" cy="42" r={radius} />
@@ -250,7 +250,6 @@ function Widget({ id, title, icon, featured = false, index, ariaLabel, value, on
           <span className="widget-head">
             <span className="widget-icon" aria-hidden="true">{icon}</span>
             <span className="widget-title">{title}</span>
-            <span className="widget-info" aria-hidden="true"><Info size={15} /></span>
           </span>
           {children}
         </button>

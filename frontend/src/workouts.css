@@ -20,13 +20,13 @@ body:has([role="dialog"]) .add-workout-fab {
   width: 56px;
   height: 56px;
   padding: 0;
-  border: 1px solid rgba(165, 196, 90, 0.42);
+  border: 1px solid rgba(224, 177, 138, 0.42);
   border-radius: 50%;
-  color: #10150a;
-  background: linear-gradient(145deg, #9eb85d, #6e8b36);
+  color: #2c2421;
+  background: linear-gradient(145deg, #ffe9d9, #dfbca6);
   box-shadow:
     0 14px 34px rgba(0, 0, 0, 0.5),
-    0 0 0 5px rgba(159, 190, 80, 0.055),
+    0 0 0 5px rgba(221, 169, 126, 0.055),
     inset 0 1px 0 rgba(255, 255, 255, 0.22);
   cursor: pointer;
   transition:
@@ -36,17 +36,17 @@ body:has([role="dialog"]) .add-workout-fab {
 }
 .add-workout-fab:hover {
   transform: translateY(-2px);
-  border-color: rgba(187, 212, 118, 0.68);
+  border-color: rgba(233, 200, 173, 0.68);
   box-shadow:
     0 18px 40px rgba(0, 0, 0, 0.56),
-    0 0 0 7px rgba(159, 190, 80, 0.075),
+    0 0 0 7px rgba(221, 169, 126, 0.075),
     inset 0 1px 0 rgba(255, 255, 255, 0.28);
 }
 .add-workout-fab:active {
   transform: scale(0.95);
 }
 .add-workout-fab[data-state="open"] {
-  border-color: rgba(187, 212, 118, 0.68);
+  border-color: rgba(233, 200, 173, 0.68);
 }
 .add-workout-plus {
   transition: transform 0.34s cubic-bezier(0.22, 1, 0.36, 1);
@@ -62,8 +62,8 @@ body:has([role="dialog"]) .add-workout-fab {
   transform-origin: bottom right;
   color: var(--ink, #e7ebe6);
   background:
-    linear-gradient(155deg, rgba(35, 42, 38, 0.98), rgba(20, 24, 22, 0.99)),
-    #171b19;
+    linear-gradient(155deg, rgba(33, 38, 47, 0.98), rgba(20, 22, 28, 0.99)),
+    #16191f;
   border: 1px solid rgba(255, 255, 255, 0.11);
   border-radius: 19px;
   box-shadow:
@@ -135,9 +135,9 @@ body:has([role="dialog"]) .add-workout-fab {
   background: rgba(255, 255, 255, 0.035);
 }
 .fab-add-primary .fab-add-icon {
-  color: var(--accent, #a5c45a);
-  border-color: rgba(159, 190, 80, 0.2);
-  background: rgba(159, 190, 80, 0.11);
+  color: var(--accent, #e0b18a);
+  border-color: rgba(221, 169, 126, 0.2);
+  background: rgba(221, 169, 126, 0.11);
 }
 .fab-add-soon {
   margin-left: auto;
@@ -195,7 +195,7 @@ body:has([role="dialog"]) .add-workout-fab {
   color: var(--ink, #e7ebe6);
   background:
     linear-gradient(135deg, var(--sport-tint), rgba(255, 255, 255, 0.018) 64%),
-    rgba(16, 20, 18, 0.42);
+    rgba(16, 19, 23, 0.42);
   text-align: left;
   cursor: pointer;
   box-shadow: inset 0 1px 0 rgba(255, 255, 255, 0.035);
@@ -215,15 +215,15 @@ body:has([role="dialog"]) .add-workout-fab {
 }
 .plan-card:focus-visible,
 .activity-card:focus-visible {
-  outline: 2px solid var(--accent, #a5c45a);
+  outline: 2px solid var(--accent, #e0b18a);
   outline-offset: 2px;
 }
 
 [data-sport="running"] {
-  --sport-tint: rgba(111, 143, 70, 0.18);
-  --sport-edge: rgba(158, 187, 104, 0.27);
-  --sport-ink: #b5d081;
-  --sport-emoji: rgba(139, 172, 88, 0.14);
+  --sport-tint: rgba(209, 138, 81, 0.18);
+  --sport-edge: rgba(225, 180, 142, 0.27);
+  --sport-ink: #ebccb3;
+  --sport-emoji: rgba(219, 163, 118, 0.14);
 }
 [data-sport="cycling"] {
   --sport-tint: rgba(77, 108, 138, 0.2);
@@ -320,7 +320,7 @@ body:has([role="dialog"]) .add-workout-fab {
   flex: none;
   padding: 4px 8px;
   color: var(--sport-ink);
-  background: rgba(5, 9, 7, 0.28);
+  background: rgba(7, 8, 10, 0.28);
   border: 1px solid color-mix(in srgb, var(--sport-ink) 22%, transparent);
   font-size: 0.67rem;
   font-weight: 620;
@@ -357,10 +357,10 @@ body:has([role="dialog"]) .add-workout-fab {
   gap: 4px;
   flex: none;
   padding: 2px 7px 2px 6px;
-  border: 1px solid rgba(159, 190, 80, 0.28);
+  border: 1px solid rgba(221, 169, 126, 0.28);
   border-radius: 999px;
-  color: var(--accent, #a5c45a);
-  background: rgba(159, 190, 80, 0.09);
+  color: var(--accent, #e0b18a);
+  background: rgba(221, 169, 126, 0.09);
   font-size: 0.59rem;
   font-weight: 720;
   letter-spacing: 0.055em;
@@ -428,10 +428,10 @@ body:has([role="dialog"]) .add-workout-fab {
   max-width: 250px;
   margin: 0;
   padding: 7px 10px;
-  border: 1px solid rgba(159, 190, 80, 0.22);
+  border: 1px solid rgba(221, 169, 126, 0.22);
   border-radius: 11px;
   color: var(--ink, #e7ebe6);
-  background: rgba(20, 26, 21, 0.95);
+  background: rgba(21, 23, 29, 0.95);
   box-shadow: 0 10px 28px rgba(0, 0, 0, 0.35);
   font-size: 0.74rem;
   line-height: 1.4;
@@ -445,7 +445,7 @@ body:has([role="dialog"]) .add-workout-fab {
   border: 1px solid rgba(255, 255, 255, 0.13);
   border-radius: 50%;
   color: var(--ink, #e7ebe6);
-  background: linear-gradient(150deg, #2a322d, #171c19);
+  background: linear-gradient(150deg, #282d38, #171a20);
   box-shadow:
     0 14px 34px rgba(0, 0, 0, 0.46),
     inset 0 1px 0 rgba(255, 255, 255, 0.09);
@@ -457,8 +457,8 @@ body:has([role="dialog"]) .add-workout-fab {
 }
 .plan-fab-button:hover {
   transform: translateY(-2px);
-  border-color: rgba(159, 190, 80, 0.46);
-  color: var(--accent, #a5c45a);
+  border-color: rgba(221, 169, 126, 0.46);
+  color: var(--accent, #e0b18a);
 }
 .plan-fab-button:active {
   transform: scale(0.95);
@@ -469,8 +469,8 @@ body:has([role="dialog"]) .add-workout-fab {
   padding: 7px;
   color: var(--ink, #e7ebe6);
   background:
-    linear-gradient(155deg, rgba(35, 42, 38, 0.99), rgba(20, 24, 22, 0.99)),
-    #171b19;
+    linear-gradient(155deg, rgba(33, 38, 47, 0.99), rgba(20, 22, 28, 0.99)),
+    #16191f;
   border: 1px solid rgba(255, 255, 255, 0.11);
   border-radius: 17px;
   box-shadow:

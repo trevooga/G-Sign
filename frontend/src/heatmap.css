@@ -1,27 +1,27 @@
 /* heatmap.css — GitHub-style activity calendar.
    Loaded after styles.css and liquid-glass.css, so it owns every .heat-* rule. */
 
-/* Dark strict grey-olive theme. Values are explicit so the calendar stays dark
+/* Dark strict graphite theme. Values are explicit so the calendar stays dark
    even while the surrounding liquid-glass layer is still being themed. */
 :root,
 [data-theme="dark"] {
-  /* Five step levels: a quiet olive ramp; the bright lime is reserved for 10k+. */
+  /* Five step levels: a warm ramp; peach is reserved for 10k+. */
   --heat-0: rgba(255, 255, 255, .06);
   --heat-0-border: rgba(255, 255, 255, .11);
-  --heat-1: #26311f;
-  --heat-2: #3a4a2a;
-  --heat-3: #566c34;
-  --heat-4: #8ca548;
+  --heat-1: #232831;
+  --heat-2: #66515a;
+  --heat-3: #af8075;
+  --heat-4: #f2c5a4;
   --heat-border-subtle: rgba(255, 255, 255, .05);
 
   /* Labels, legend, focus / today accents */
   --heat-label: #9aa59d;
-  --heat-outline: #a5c45a;
-  --heat-today: #a5c45a;
+  --heat-outline: #e0b18a;
+  --heat-today: #e0b18a;
 
   /* Surfaces owned by the calendar (the card itself is styled by liquid-glass) */
-  --heat-gutter-bg: #171b19;
-  --heat-select-bg: #121614;
+  --heat-gutter-bg: #16191f;
+  --heat-select-bg: #121519;
   --heat-select-border: rgba(255, 255, 255, .14);
   --heat-select-text: #e7ebe6;
   --heat-empty-bg: rgba(255, 255, 255, .025);
@@ -30,7 +30,7 @@
   --heat-scrollbar: rgba(255, 255, 255, .24);
 
   /* Floating dark glass tooltip */
-  --heat-tip-bg: linear-gradient(150deg, rgba(32, 39, 35, .94) 0%, rgba(16, 20, 18, .94) 100%);
+  --heat-tip-bg: linear-gradient(150deg, rgba(31, 35, 44, .94) 0%, rgba(16, 19, 23, .94) 100%);
   --heat-tip-border: rgba(255, 255, 255, .14);
   --heat-tip-text: #e7ebe6;
   --heat-tip-muted: #9aa59d;
@@ -39,16 +39,16 @@
 
 /* Light fallback, kept so the component still works if the app switches back. */
 [data-theme="light"] {
-  --heat-0: rgba(20, 35, 29, .07);
-  --heat-0-border: rgba(20, 35, 29, .12);
-  --heat-1: #dcecc2;
-  --heat-2: #b8dc7f;
-  --heat-3: #91c952;
-  --heat-4: #65a82c;
-  --heat-border-subtle: rgba(20, 35, 29, .07);
+  --heat-0: rgba(24, 28, 34, .07);
+  --heat-0-border: rgba(24, 28, 34, .12);
+  --heat-1: #f9efe7;
+  --heat-2: #edd1bb;
+  --heat-3: #dfaf88;
+  --heat-4: #d08a50;
+  --heat-border-subtle: rgba(24, 28, 34, .07);
   --heat-label: #566c63;
-  --heat-outline: #3f7a16;
-  --heat-today: #3f7a16;
+  --heat-outline: #ae682e;
+  --heat-today: #ae682e;
   --heat-gutter-bg: #fafcfa;
   --heat-select-bg: #faf8fe;
   --heat-select-border: #827995;
@@ -59,9 +59,9 @@
   --heat-scrollbar: rgba(130, 121, 149, .55);
   --heat-tip-bg: linear-gradient(150deg, rgba(255, 255, 255, .92) 0%, rgba(255, 255, 255, .72) 100%);
   --heat-tip-border: rgba(255, 255, 255, .78);
-  --heat-tip-text: #14231d;
+  --heat-tip-text: #181c22;
   --heat-tip-muted: #566c63;
-  --heat-tip-shadow: 0 16px 38px rgba(20, 35, 29, .2), 0 2px 7px rgba(20, 35, 29, .08), inset 0 1px 0 rgba(255, 255, 255, .7);
+  --heat-tip-shadow: 0 16px 38px rgba(24, 28, 34, .2), 0 2px 7px rgba(24, 28, 34, .08), inset 0 1px 0 rgba(255, 255, 255, .7);
 }
 
 .heat-card {

@@ -1,5 +1,5 @@
 /* Графики: значения — только press & drag; масштаб — кнопки, Ctrl+колесо и pinch.
-   Подсказка — плавающее стекло внутри области графика; тёмная палитра — графит + салатовый акцент. */
+   Подсказка — плавающее стекло внутри области графика; тёмная палитра — графит + песочный акцент. */
 
 .chart-plot,
 .bar-chart {
@@ -9,22 +9,22 @@
   -webkit-user-select: none;
   -webkit-touch-callout: none;
   -webkit-tap-highlight-color: transparent;
-  --chart-cursor: rgba(78, 100, 91, .6);
-  --chart-tip-ink: #20342b;
-  --chart-tip-muted: #4c6157;
+  --chart-cursor: rgba(75, 86, 106, .6);
+  --chart-tip-ink: #242933;
+  --chart-tip-muted: #495367;
   --chart-tip-bg: rgba(255, 255, 255, .84);
   --chart-tip-border: rgba(255, 255, 255, .7);
-  --chart-tip-shadow: 0 14px 34px rgba(20, 35, 29, .16), 0 2px 7px rgba(20, 35, 29, .07), inset 0 1px 0 rgba(255, 255, 255, .8);
+  --chart-tip-shadow: 0 14px 34px rgba(24, 28, 34, .16), 0 2px 7px rgba(24, 28, 34, .07), inset 0 1px 0 rgba(255, 255, 255, .8);
   --chart-tip-ring: rgba(255, 255, 255, .75);
 }
 
 .chart-plot[data-tone="dark"],
 .bar-chart[data-tone="dark"],
 .chart-tooltip[data-tone="dark"] {
-  --chart-cursor: rgba(165, 196, 90, .55);
-  --chart-tip-ink: #eef3ea;
+  --chart-cursor: rgba(224, 177, 138, .55);
+  --chart-tip-ink: #f9efe7;
   --chart-tip-muted: #a3b0a7;
-  --chart-tip-bg: rgba(16, 20, 18, .88);
+  --chart-tip-bg: rgba(16, 19, 23, .88);
   --chart-tip-border: rgba(255, 255, 255, .12);
   --chart-tip-shadow: 0 18px 46px rgba(0, 0, 0, .55), 0 2px 8px rgba(0, 0, 0, .35), inset 0 1px 0 rgba(255, 255, 255, .08);
   --chart-tip-ring: rgba(255, 255, 255, .16);
@@ -76,7 +76,7 @@
   width: 1px;
   margin-left: -.5px;
   border-radius: 1px;
-  background: var(--chart-cursor, rgba(78, 100, 91, .6));
+  background: var(--chart-cursor, rgba(75, 86, 106, .6));
   opacity: 0;
   transition: opacity .12s ease;
 }
@@ -108,10 +108,10 @@
   border: 1px solid var(--chart-tip-border, rgba(255, 255, 255, .7));
   border-radius: 14px;
   background: var(--chart-tip-bg, rgba(255, 255, 255, .84));
-  box-shadow: var(--chart-tip-shadow, 0 14px 34px rgba(20, 35, 29, .16), inset 0 1px 0 rgba(255, 255, 255, .8));
+  box-shadow: var(--chart-tip-shadow, 0 14px 34px rgba(24, 28, 34, .16), inset 0 1px 0 rgba(255, 255, 255, .8));
   -webkit-backdrop-filter: blur(16px) saturate(1.25);
   backdrop-filter: blur(16px) saturate(1.25);
-  color: var(--chart-tip-ink, #20342b);
+  color: var(--chart-tip-ink, #242933);
   font-size: .78rem;
   line-height: 1.35;
   pointer-events: none;
@@ -132,7 +132,7 @@
 
 .chart-tooltip__time {
   margin-bottom: 5px;
-  color: var(--chart-tip-ink, #20342b);
+  color: var(--chart-tip-ink, #242933);
   font-size: .76rem;
   font-weight: 700;
   letter-spacing: -.01em;
@@ -160,13 +160,13 @@
 
 .chart-tooltip__label {
   min-width: 0;
-  color: var(--chart-tip-muted, #4c6157);
+  color: var(--chart-tip-muted, #495367);
   overflow-wrap: anywhere;
 }
 
 .chart-tooltip__value {
   margin-left: auto;
-  color: var(--chart-tip-ink, #20342b);
+  color: var(--chart-tip-ink, #242933);
   font-weight: 700;
   font-variant-numeric: tabular-nums;
   white-space: nowrap;
@@ -214,9 +214,9 @@
 }
 
 .chart-section[data-tone="dark"] .chart-zoom-controls .button:hover:not(:disabled) {
-  border-color: rgba(165, 196, 90, .38);
-  background: rgba(165, 196, 90, .14);
-  color: #d7e7ae;
+  border-color: rgba(224, 177, 138, .38);
+  background: rgba(224, 177, 138, .14);
+  color: #f9efe7;
 }
 
 .chart-section[data-tone="dark"] .chart-zoom-controls .button:disabled {

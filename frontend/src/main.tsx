@@ -28,12 +28,12 @@ const nonce = document.querySelector<HTMLMetaElement>('meta[property="csp-nonce"
 if (nonce) setNonce(nonce);
 
 const pages = {
-  overview: { name: 'Обзор', title: 'Ваш ритм.', copy: 'Активность, сон и восстановление в одном месте.', icon: LayoutGrid },
-  sleep: { name: 'Сон', title: 'Время восстановиться.', copy: 'Продолжительность, фазы и динамика сна.', icon: MoonStar },
-  workouts: { name: 'Тренировки', title: 'Движение вперёд.', copy: 'Тренировочный календарь, планы и записанные активности.', icon: Dumbbell },
-  coaching: { name: 'Тренер', title: 'Тренируемся вместе.', copy: 'Тренеры, спортсмены и совместные планы.', icon: UsersRound },
-  profile: { name: 'Профиль', title: 'Ваш профиль.', copy: 'Каждый шаг имеет значение.', icon: UserRound },
-  settings: { name: 'Настройки', title: 'Всё под вас.', copy: 'Подключение Garmin и расписание отчётов.', icon: Settings2 },
+  overview: { name: 'Обзор', title: 'Ваш ритм.', icon: LayoutGrid },
+  sleep: { name: 'Сон', title: 'Время восстановиться.', icon: MoonStar },
+  workouts: { name: 'Тренировки', title: 'Движение вперёд.', icon: Dumbbell },
+  coaching: { name: 'Тренер', title: 'Тренируемся вместе.', icon: UsersRound },
+  profile: { name: 'Профиль', title: 'Ваш профиль.', icon: UserRound },
+  settings: { name: 'Настройки', title: 'Всё под вас.', icon: Settings2 },
 } as const;
 type Page = keyof typeof pages;
 const navPages = (Object.keys(pages) as Page[]).filter(page => page !== 'settings');
@@ -52,7 +52,7 @@ function useTelegramTheme() {
       const day = false;
       setLight(day);
       root.dataset.theme = day ? 'light' : 'dark';
-      const background = '#0f1210';
+      const background = '#0f1115';
       document.querySelector('meta[name=theme-color]')?.setAttribute('content', background);
       if (inTelegram) {
         if (active?.isVersionAtLeast?.('6.9')) active.setHeaderColor?.(background);
@@ -261,31 +261,33 @@ function App() {
   return <>
     <a className="skip-link" href="#main" onClick={event => { event.preventDefault(); main.current?.focus(); }}>К содержанию</a>
     <div className="shell">
-      <a className="brand" href="/" onClick={e => { e.preventDefault(); navigate('overview'); }} aria-label="G-Sign, главная">
-        <span className="brand-mark"><Activity aria-hidden size={22} /></span><strong>G-Sign</strong><span className="brand-dot" /></a>
+      <a className="brand" href="/" onClick={e => { e.preventDefault(); navigate('overview'); }} title="На главную">
+        <span className="brand-mark"><Activity aria-hidden size={22} /></span><strong>G-Sign</strong>{data?.status.demo && <span className="demo-tag" title="Пример данных Garmin без подключения аккаунта">Демо</span>}</a>
       <aside className="sidebar">
         <nav id="navigation" aria-label="Разделы" className={hidden ? 'nav-hidden' : ''} inert={hidden}>
-          <p className="eyebrow side-label">Пространство</p>
+
           {navPages.map(key => {
             const item = pages[key], Icon = item.icon;
             return <a key={key} href={key === 'overview' ? '/' : `#${key}`} aria-current={(page === 'settings' ? 'profile' : page) === key ? 'page' : undefined}
               onClick={e => { if (!e.metaKey && !e.ctrlKey && !e.shiftKey && !e.altKey) { e.preventDefault(); navigate(key); } }}>
+              {!reduced && (page === 'settings' ? 'profile' : page) === key &&
+                <motion.i aria-hidden className="nav-lens" layoutId="nav-lens" transition={{ type: 'spring', stiffness: 380, damping: 33 }} />}
               <Icon size={20} aria-hidden /><span>{item.name}</span>
             </a>;
           })}
         </nav>
-        <div className="side-footer"><span className="status-dot" /><div><strong>Garmin Connect</strong><p>Данные вашего ритма</p></div></div>
+        <div className="side-footer"><span className="status-dot" /><div><strong>Garmin Connect</strong></div></div>
       </aside>
       <main id="main" className="workspace stack" ref={main} tabIndex={-1}>
         <header className="page-header">
-          <div className="page-copy">
+          <div key={page} className="page-copy">
             <p className="eyebrow">{data ? dateText(data.today_date, { day: 'numeric', month: 'long', year: 'numeric' }) : 'Garmin Connect'}</p>
-            <h1>{heading.title}</h1><p className="subtitle">{heading.copy}</p>
+            <h1>{heading.title}</h1>
           </div>
           <div className="sync-block">
             <ActionButton aria-label="Обновить данные" disabled={!activeStatus || activeStatus.running || (!activeStatus.demo && !activeStatus.connected)}
               action={async () => { await api('sync', 'POST', {}); await change(); setStatus(await api<Status>('status')); }}>
-              <RefreshCw size={17} aria-hidden className={activeStatus?.running ? 'spin' : ''} />{activeStatus?.running ? 'Синхронизация…' : 'Обновить'}
+              <RefreshCw size={17} aria-hidden className={activeStatus?.running ? 'spin' : ''} />{activeStatus?.running ? 'Синхронизация…' : null}
             </ActionButton>
             {activeStatus && data && <p className="muted text-xs" role="status">{activeStatus.running ? activeStatus.progress || 'Синхронизация…'
               : activeStatus.error ? `Ошибка синхронизации: ${activeStatus.error}`
@@ -294,11 +296,10 @@ function App() {
           </div>
         </header>
         {pollError && <p role="alert" className="error">{pollError}</p>}
-        {data?.status.demo && <p className="demo-banner"><span className="pill">Демо</span> Пример данных Garmin без подключения аккаунта.</p>}
         <Result query={dashboard}>{value => {
           const current = { ...value, status: activeStatus ?? value.status };
-          return <motion.div key={page} className="stack page-content" initial={reduced ? false : { opacity: 0, y: 7 }}
-            animate={{ opacity: 1, y: 0 }} transition={{ duration: .22, ease: [0.2, 0.7, 0.2, 1] }}>
+          return <motion.div key={page} className="stack page-content" initial={reduced ? false : { opacity: 0, y: 16 }}
+            animate={{ opacity: 1, y: 0 }} transition={{ duration: .36, ease: [0.2, 0.7, 0.2, 1] }}>
             {page === 'overview' && <Overview data={current} {...{ openActivity, openPlan, revision, light }}
               onSleep={() => { setSleepDate(value.last_sleep?.date ?? value.today_date); setPeriod(1); navigate('sleep'); }} onWorkouts={workouts} />}
             {page === 'sleep' && <SleepPage data={period === 1 ? current : {

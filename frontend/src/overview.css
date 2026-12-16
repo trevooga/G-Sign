@@ -1,4 +1,4 @@
-/* Overview — dark strict theme: graphite widgets, olive accent only for the main data.
+/* Overview — dark strict theme: graphite widgets, sand accent only for the main data.
    Sport-tinted upcoming cards + emoji badges.
    Scoped to .overview / .ui-tooltip; the palette is self-contained in --ov-* so the
    overview stays dark regardless of the global theme's migration state. */
@@ -9,19 +9,19 @@
   --ov-ink-strong: #f1f4f0;
   --ov-muted: #98a29b;
   --ov-faint: #748078;
-  --ov-card: rgba(23, 27, 25, .86);
-  --ov-raised: #1d2220;
+  --ov-card: rgba(22, 25, 31, .86);
+  --ov-raised: #1c1f27;
   --ov-line: rgba(255, 255, 255, .075);
   --ov-line-strong: rgba(255, 255, 255, .14);
   --ov-shadow: 0 18px 44px -26px rgba(0, 0, 0, .85), 0 2px 8px rgba(0, 0, 0, .38);
   --ov-shadow-hover: 0 26px 54px -28px rgba(0, 0, 0, .92), 0 6px 16px rgba(0, 0, 0, .44);
-  /* restrained dark-olive accent, reserved for the key data / primary CTA */
-  --ov-accent: #a9c65e;
-  --ov-accent-strong: #bdd873;
-  --ov-accent-soft: #8fa84c;
-  --ov-accent-ink: #141a0d;
-  --ov-accent-bg: rgba(159, 190, 80, .12);
-  --ov-focus: #b6d16c;
+  /* restrained dark-sand accent, reserved for the key data / primary CTA */
+  --ov-accent: #e1b48f;
+  --ov-accent-strong: #e9c9ae;
+  --ov-accent-soft: #d79b69;
+  --ov-accent-ink: #5b3618;
+  --ov-accent-bg: rgba(221, 169, 126, .12);
+  --ov-focus: #e7c1a3;
   display: grid;
   gap: clamp(15px, 1.8vw, 22px);
   position: relative;
@@ -65,7 +65,7 @@
   border: 1px solid var(--ov-line);
   border-radius: 22px;
   background:
-    linear-gradient(158deg, rgba(34, 40, 37, .78), rgba(20, 24, 22, .88)),
+    linear-gradient(158deg, rgba(32, 37, 45, .78), rgba(20, 22, 28, .88)),
     var(--ov-card);
   color: var(--ov-ink);
   font-size: inherit;
@@ -119,14 +119,14 @@
   outline-offset: 3px;
 }
 
-/* Only the featured steps card carries the olive accent. */
+/* Only the featured steps card carries the sand accent. */
 .widget-featured {
   grid-column: span 2;
-  border-color: rgba(165, 196, 90, .22);
+  border-color: rgba(224, 177, 138, .22);
   background:
-    radial-gradient(120% 150% at 100% 0%, rgba(159, 190, 80, .17), rgba(159, 190, 80, 0) 58%),
+    radial-gradient(120% 150% at 100% 0%, rgba(221, 169, 126, .17), rgba(221, 169, 126, 0) 58%),
     radial-gradient(80% 120% at 0% 100%, rgba(255, 255, 255, .03), rgba(255, 255, 255, 0) 60%),
-    linear-gradient(140deg, rgba(32, 38, 34, .9), rgba(18, 22, 20, .94)),
+    linear-gradient(140deg, rgba(31, 35, 43, .9), rgba(18, 21, 25, .94)),
     var(--ov-card);
   box-shadow:
     inset 0 1px 0 rgba(255, 255, 255, .055),
@@ -135,11 +135,11 @@
 }
 
 .widget-featured:hover {
-  border-color: rgba(165, 196, 90, .36);
+  border-color: rgba(224, 177, 138, .36);
   box-shadow:
     inset 0 1px 0 rgba(255, 255, 255, .07),
     0 28px 56px -28px rgba(0, 0, 0, .95),
-    0 0 0 1px rgba(165, 196, 90, .08),
+    0 0 0 1px rgba(224, 177, 138, .08),
     0 6px 16px rgba(0, 0, 0, .42);
 }
 
@@ -169,9 +169,9 @@
   transform: scale(1.05);
 }
 
-.widget-steps .widget-icon { background: rgba(165, 196, 90, .14); color: #bdd873; }
+.widget-steps .widget-icon { background: rgba(224, 177, 138, .14); color: #e9c9ae; }
 .widget-sleep .widget-icon { background: rgba(154, 166, 189, .13); color: #a8b3c6; }
-.widget-battery .widget-icon { background: rgba(158, 178, 127, .13); color: #a8b98e; }
+.widget-battery .widget-icon { background: rgba(228, 187, 153, .13); color: #a8b98e; }
 .widget-average-hr .widget-icon { background: rgba(143, 174, 170, .13); color: #9ab8b4; }
 .widget-resting-hr .widget-icon { background: rgba(184, 155, 161, .13); color: #c3a7ad; }
 .widget-calories .widget-icon { background: rgba(184, 166, 130, .13); color: #c4b494; }
@@ -202,7 +202,7 @@
 
 .widget:hover .widget-info,
 .widget:focus-visible .widget-info {
-  color: #c3da85;
+  color: #eed3be;
   background: rgba(255, 255, 255, .05);
 }
 
@@ -276,7 +276,7 @@
   font-size: clamp(2rem, 3.5vw, 3.05rem);
   letter-spacing: -.055em;
   line-height: .98;
-  color: #dbe8b6;
+  color: #f9efe7;
 }
 
 .widget-featured .widget-caption {
@@ -310,7 +310,7 @@
   fill: none;
   stroke-width: 6.5;
   stroke-linecap: round;
-  filter: drop-shadow(0 0 6px rgba(159, 190, 80, .22));
+  filter: drop-shadow(0 0 6px rgba(221, 169, 126, .22));
 }
 
 .widget-ring-label {
@@ -318,7 +318,7 @@
   font-size: .84rem;
   font-weight: 720;
   letter-spacing: -.02em;
-  color: #d9e7b0;
+  color: #f9efe7;
   font-variant-numeric: tabular-nums;
 }
 
@@ -361,7 +361,7 @@
   flex: 1 1 0;
   min-width: 2px;
   border-radius: 8px 8px 5px 5px;
-  background: linear-gradient(180deg, #aac765, #829e42);
+  background: linear-gradient(180deg, #e3b896, #d39059);
   transform-origin: bottom center;
   animation: ov-bar-grow .72s cubic-bezier(.22, .8, .24, 1) backwards;
   transition: filter .25s ease, opacity .25s ease;
@@ -372,7 +372,7 @@
 }
 
 .widget-bar.is-today {
-  background: linear-gradient(180deg, #c0d97a, #93b04f);
+  background: linear-gradient(180deg, #ebcdb4, #daa172);
 }
 
 .widget-bar.is-empty {
@@ -445,7 +445,7 @@
   height: 100%;
   min-width: 0;
   border-radius: 999px;
-  background: linear-gradient(90deg, #8c7c59, #99a273 55%, #a9c65e);
+  background: linear-gradient(90deg, #8c7c59, #99a273 55%, #e1b48f);
   box-shadow: inset 0 1px 0 rgba(255, 255, 255, .14);
   transform-origin: left center;
   animation: ov-seg-grow .95s cubic-bezier(.22, .8, .24, 1) .18s backwards;
@@ -492,7 +492,7 @@
 }
 
 .widget-spark-dot {
-  stroke: #1b201d;
+  stroke: #1a1e25;
   stroke-width: 1.8;
   animation: ov-fade-in .4s ease .95s backwards;
 }
@@ -508,9 +508,9 @@
   border: 1px solid rgba(255, 255, 255, .085);
   border-radius: clamp(22px, 2.2vw, 28px);
   background:
-    radial-gradient(110% 140% at 100% 0%, rgba(159, 190, 80, .085), rgba(159, 190, 80, 0) 55%),
+    radial-gradient(110% 140% at 100% 0%, rgba(221, 169, 126, .085), rgba(221, 169, 126, 0) 55%),
     radial-gradient(90% 120% at 0% 100%, rgba(255, 255, 255, .035), rgba(255, 255, 255, 0) 60%),
-    linear-gradient(145deg, rgba(30, 35, 32, .93), rgba(18, 22, 20, .95));
+    linear-gradient(145deg, rgba(28, 32, 40, .93), rgba(18, 21, 25, .95));
   -webkit-backdrop-filter: blur(20px) saturate(1.1);
   backdrop-filter: blur(20px) saturate(1.1);
   box-shadow:
@@ -528,7 +528,7 @@
   height: 360px;
   border-radius: 50%;
   background:
-    radial-gradient(circle at 55% 55%, rgba(159, 190, 80, .13), rgba(159, 190, 80, 0) 68%),
+    radial-gradient(circle at 55% 55%, rgba(221, 169, 126, .13), rgba(221, 169, 126, 0) 68%),
     radial-gradient(circle at 30% 70%, rgba(255, 255, 255, .035), rgba(255, 255, 255, 0) 62%);
   filter: blur(12px);
   pointer-events: none;
@@ -556,7 +556,7 @@
   border: 1px solid rgba(255, 255, 255, .075);
   border-radius: 999px;
   background: rgba(255, 255, 255, .045);
-  color: #b6cf74;
+  color: #e8c5a8;
   font-size: .64rem;
   font-weight: 720;
   letter-spacing: .12em;
@@ -611,7 +611,7 @@
   border-radius: 18px;
   background:
     linear-gradient(135deg, var(--sport-tint), rgba(0, 0, 0, 0) 58%),
-    linear-gradient(150deg, rgba(31, 37, 34, .94), rgba(21, 25, 23, .95));
+    linear-gradient(150deg, rgba(30, 34, 42, .94), rgba(21, 23, 29, .95));
   color: var(--ov-ink);
   text-align: left;
   cursor: pointer;
@@ -628,10 +628,10 @@
 }
 
 .upcoming-item[data-sport="running"] {
-  --sport-color: #b3d06a;
-  --sport-tint: rgba(179, 208, 106, .15);
-  --sport-tint-strong: rgba(179, 208, 106, .24);
-  --sport-line: rgba(179, 208, 106, .38);
+  --sport-color: #e6c0a1;
+  --sport-tint: rgba(230, 192, 161, .15);
+  --sport-tint-strong: rgba(230, 192, 161, .24);
+  --sport-line: rgba(230, 192, 161, .38);
 }
 
 .upcoming-item[data-sport="cycling"] {
@@ -756,7 +756,7 @@
   height: 28px;
   border: 1px solid var(--sport-line);
   border-radius: 50%;
-  background: #1b201d;
+  background: #1a1e25;
   font-size: .9rem;
   font-weight: 400;
   line-height: 1;
@@ -792,10 +792,10 @@
   display: inline-flex;
   align-items: center;
   padding: 2px 8px;
-  border: 1px solid rgba(159, 190, 80, .22);
+  border: 1px solid rgba(221, 169, 126, .22);
   border-radius: 999px;
-  background: rgba(159, 190, 80, .1);
-  color: #bdd37f;
+  background: rgba(221, 169, 126, .1);
+  color: #ebccb4;
   font-size: .6rem;
   font-weight: 720;
   letter-spacing: .09em;
@@ -805,9 +805,9 @@
 }
 
 .upcoming-tag-today {
-  border-color: rgba(190, 216, 120, .45);
-  background: #a9c65e;
-  color: #141a0d;
+  border-color: rgba(235, 203, 178, .45);
+  background: #e1b48f;
+  color: #5b3618;
 }
 
 .upcoming-title {
@@ -896,8 +896,8 @@
   width: 48px;
   height: 48px;
   border-radius: 14px;
-  background: rgba(159, 190, 80, .1);
-  color: #b6cf74;
+  background: rgba(221, 169, 126, .1);
+  color: #e8c5a8;
   box-shadow: inset 0 1px 0 rgba(255, 255, 255, .05);
 }
 
@@ -930,9 +930,9 @@
   gap: 8px;
   min-height: 46px;
   padding: 10px 22px;
-  border: 1px solid rgba(190, 216, 120, .42);
+  border: 1px solid rgba(235, 203, 178, .42);
   border-radius: 999px;
-  background: linear-gradient(140deg, #abc961, #8ca548);
+  background: linear-gradient(140deg, #e3b794, #d69764);
   color: var(--ov-accent-ink);
   font-size: .9rem;
   font-weight: 700;
@@ -972,7 +972,7 @@
 .ui-tooltip {
   --tip-ink: #eef2ee;
   --tip-muted: #9ba59e;
-  --tip-accent: #b6d16c;
+  --tip-accent: #e7c1a3;
   z-index: 80;
   display: grid;
   gap: 4px;
@@ -982,8 +982,8 @@
   border: 1px solid rgba(255, 255, 255, .1);
   border-radius: 16px;
   background:
-    radial-gradient(120% 130% at 100% 0%, rgba(159, 190, 80, .1), rgba(159, 190, 80, 0) 56%),
-    linear-gradient(150deg, rgba(31, 37, 34, .985), rgba(17, 21, 19, .985));
+    radial-gradient(120% 130% at 100% 0%, rgba(221, 169, 126, .1), rgba(221, 169, 126, 0) 56%),
+    linear-gradient(150deg, rgba(30, 34, 42, .985), rgba(17, 20, 24, .985));
   color: var(--tip-ink);
   font-size: .82rem;
   line-height: 1.4;
@@ -1094,7 +1094,7 @@
 }
 
 .ui-tooltip-arrow {
-  fill: #1c211e;
+  fill: #1b1f26;
   filter: drop-shadow(0 1px 1px rgba(0, 0, 0, .45));
 }
 
@@ -1340,3 +1340,40 @@
     transform: none;
   }
 }
+
+/* Свет по краю стекла повторяет оттенок показателя. */
+.overview {
+  --ov-muted: #d1d3dc;
+  --ov-ink: #f6f5f4;
+  --ov-accent: #ffe2c5;
+  --ov-accent-strong: #ffead7;
+}
+.widget-sleep { --glow: #a8a5ec; }
+.widget-battery { --glow: #8ed7be; }
+.widget-average-hr { --glow: #91c4db; }
+.widget-resting-hr { --glow: #e09eac; }
+.widget-calories { --glow: #edbd89; }
+.widget-hrv { --glow: #c2a8de; }
+.widgets .widget {
+  border-radius: 26px;
+  border-color: #ffffff26;
+  background:
+    radial-gradient(110% 115% at 95% 115%, color-mix(in srgb, var(--glow) 40%, transparent), transparent 78%),
+    linear-gradient(135deg, #ffffff0f, transparent), #191c26ab;
+  box-shadow: inset 0 1px 1px #ffffff23, inset 0 -1px 3px #ffffff0b, 0 10px 24px -16px #0009;
+  -webkit-backdrop-filter: blur(20px);
+  backdrop-filter: blur(20px);
+}
+.widgets .widget-featured {
+  --glow: #ffdbb7;
+  background:
+    radial-gradient(74% 120% at 91% 110%, #e7ae8eba, transparent 86%),
+    radial-gradient(85% 130% at 25% 130%, #c280907d, transparent 82%),
+    linear-gradient(125deg, #363746cc, #59485399);
+}
+.widget .widget-icon { color: var(--glow); background: none; width: 18px; }
+.widget .widget-value { color: #fffaf6; font-weight: 520; letter-spacing: -.04em; }
+.widget .widget-title, .widget .widget-caption, .widget .widget-unit, .widget .widget-bar-caption { color: #e2e3e9; font-weight: 450; }
+.widget-steps .widget-bar { background: linear-gradient(#ffe4cd, #f8c8b155); }
+.widget-steps .widget-bar.is-today { background: #fff1db; }
+.widget .widget-battery-fill { background: linear-gradient(90deg,#94bcb9,#c5e8cf); }

@@ -14,25 +14,25 @@ import { Button, Card, Empty, Row } from './ui';
 echarts.use([LineChart, BarChart, GridComponent, CanvasRenderer]);
 
 // Светлая — прежняя спокойная зелёная гамма; тёмная — строгая графитовая:
-// приглушённые серо-зелёные/голубые/розовые ряда и один салатовый акцент.
+// приглушённые серо-зелёные/голубые/розовые ряда и один песочный акцент.
 const palette = {
   light: {
-    ink: '#4e645b',
-    axis: 'rgba(20,35,29,.22)',
-    grid: 'rgba(20,35,29,.09)',
-    series: ['#4f7a24', '#1d8f8b', '#b85c68', '#4c78c9', '#a86a1f', '#7a65bd'],
-    bar: '#b7cda2',
-    barActive: '#4f7a24',
-    band: 'rgba(79,122,36,.1)',
+    ink: '#4b566a',
+    axis: 'rgba(24, 28, 34,.22)',
+    grid: 'rgba(24, 28, 34,.09)',
+    series: ['#b96e31', '#1d8f8b', '#b85c68', '#4c78c9', '#a86a1f', '#7a65bd'],
+    bar: '#f1dcca',
+    barActive: '#b96e31',
+    band: 'rgba(185, 110, 49,.1)',
   },
   dark: {
     ink: '#93a097',
     axis: 'rgba(255,255,255,.16)',
     grid: 'rgba(255,255,255,.08)',
-    series: ['#a5c45a', '#7f9aa3', '#b08c94', '#8799b3', '#a99c7c', '#9a8fae'],
-    bar: '#4a5a50',
-    barActive: '#a5c45a',
-    band: 'rgba(165,196,90,.13)',
+    series: ['#e0b18a', '#7f9aa3', '#b08c94', '#8799b3', '#a99c7c', '#9a8fae'],
+    bar: '#464f62',
+    barActive: '#e0b18a',
+    band: 'rgba(224, 177, 138,.13)',
   },
 };
 

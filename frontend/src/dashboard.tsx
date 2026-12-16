@@ -11,7 +11,10 @@ import { Heatmap } from './heatmap';
 const weekdays = ['Пн', 'Вт', 'Ср', 'Чт', 'Пт', 'Сб', 'Вс'];
 const weekday = (date: string) => (new Date(`${date}T12:00:00Z`).getUTCDay() + 6) % 7;
 export function Calendar({ today, revision, openActivity, openPlan }: { today: string; revision: number; openActivity: OpenActivity; openPlan: (plan: Plan) => void }) {
-  const [anchor, setAnchor] = useState(today);
+  const [{ anchor, direction }, updateAnchor] = useState({ anchor: today, direction: 1 });
+  function setAnchor(next: string) {
+    updateAnchor({ anchor: next, direction: next < anchor ? -1 : 1 });
+  }
   const [monthly, setMonthly] = useState(false);
   const [selected, setSelected] = useState<string>();
   const reduced = useReducedMotion();
@@ -42,7 +45,7 @@ export function Calendar({ today, revision, openActivity, openPlan }: { today: s
       const dayPlans = plans.filter(p => p.date === selected);
       const dayActivities = activities.filter(a => a.date === selected);
       return <>
-        <motion.div key={first} className="calendar-grid" initial={reduced ? false : { opacity: 0, x: 8 }} animate={{ opacity: 1, x: 0 }} transition={{ duration: .18 }}
+        <motion.div key={first + count} className="calendar-grid" initial={reduced ? false : { opacity: 0, x: direction * 26 }} animate={{ opacity: 1, x: 0 }} transition={{ duration: .32, ease: [.2, .75, .25, 1] }}
           onTouchStart={e => { touch.current = e.touches.length === 1 ? { x: e.touches[0].clientX, y: e.touches[0].clientY } : null; }}
           onTouchEnd={e => {
             if (!touch.current) return;
