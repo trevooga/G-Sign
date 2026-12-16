@@ -6,13 +6,20 @@ import { setNonce } from 'get-nonce';
 import { api, telegram, useResource, type Activity as ActivityType, type Dashboard, type Plan, type Status } from './api';
 import { ActivityDialog } from './activity';
 import { Coaching } from './coaching';
-import { Overview, ProfilePage, SleepPage } from './dashboard';
+import { ProfilePage, SleepPage } from './dashboard';
+import { Overview } from './overview';
 import { dateText } from './format';
 import { SettingsPage } from './garmin';
 import { scrollIntent } from './navigation';
 import { ActionButton, Button, editable, KeyboardTools, Result } from './ui';
 import { PlanDialog, PlanEditorDialog, Workouts } from './workouts';
 import './styles.css';
+import './liquid-glass.css';
+import './overview.css';
+import './charts.css';
+import './heatmap.css';
+import './workout.css';
+import './sheet.css';
 
 const nonce = document.querySelector<HTMLMetaElement>('meta[property="csp-nonce"]')?.nonce;
 if (nonce) setNonce(nonce);
@@ -33,16 +40,16 @@ const readPage = (): Page => {
 };
 
 function useTelegramTheme() {
-  const [light, setLight] = useState(false);
+  const [light, setLight] = useState(true);
   useEffect(() => {
     const active = telegram();
     const root = document.documentElement;
     const update = () => {
       const inTelegram = !!active?.initData;
-      const day = inTelegram && active?.colorScheme === 'light';
+      const day = true;
       setLight(day);
       root.dataset.theme = day ? 'light' : 'dark';
-      const background = day ? '#f5f3fa' : '#10101b';
+      const background = day ? '#eef5ef' : '#10101b';
       document.querySelector('meta[name=theme-color]')?.setAttribute('content', background);
       if (inTelegram) {
         if (active?.isVersionAtLeast?.('6.9')) active.setHeaderColor?.(background);
@@ -313,4 +320,5 @@ function App() {
   </>;
 }
 
+document.documentElement.dataset.theme = 'light';
 createRoot(document.getElementById('root')!).render(<MotionConfig reducedMotion="user"><App /></MotionConfig>);

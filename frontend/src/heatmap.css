@@ -1,0 +1,442 @@
+/* heatmap.css — GitHub-style activity calendar.
+   Loaded after styles.css and liquid-glass.css, so it owns every .heat-* rule. */
+
+:root {
+  --heat-0: rgba(255, 255, 255, .055);
+  --heat-0-border: rgba(255, 255, 255, .14);
+  --heat-1: #2e4a18;
+  --heat-2: #456d20;
+  --heat-3: #64992d;
+  --heat-4: #99d15e;
+  --heat-outline: #b7e27b;
+  --heat-today: #d5f5a8;
+  --heat-border-subtle: rgba(255, 255, 255, .07);
+  --heat-tip-border: rgba(255, 255, 255, .16);
+  --heat-tip-shadow: 0 16px 38px rgba(0, 0, 0, .5), 0 2px 7px rgba(0, 0, 0, .24), inset 0 1px 0 rgba(255, 255, 255, .14);
+}
+
+[data-theme="light"] {
+  --heat-0: rgba(20, 35, 29, .07);
+  --heat-0-border: rgba(20, 35, 29, .12);
+  --heat-1: #dcecc2;
+  --heat-2: #b8dc7f;
+  --heat-3: #91c952;
+  --heat-4: #65a82c;
+  --heat-outline: #3f7a16;
+  --heat-today: #3f7a16;
+  --heat-border-subtle: rgba(20, 35, 29, .07);
+  --heat-tip-border: rgba(255, 255, 255, .78);
+  --heat-tip-shadow: 0 16px 38px rgba(20, 35, 29, .2), 0 2px 7px rgba(20, 35, 29, .08), inset 0 1px 0 rgba(255, 255, 255, .7);
+}
+
+.heat-card {
+  --cell: 13px;
+  --gap: 4px;
+  --gutter: 32px;
+}
+
+.heat-card .card-heading {
+  margin-bottom: 12px;
+}
+
+.heat-card .heat-year {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+}
+
+.heat-card .heat-year select {
+  width: auto;
+  min-height: 38px;
+  padding: 5px 10px;
+  border-radius: 11px;
+  border: 1px solid var(--outline);
+  background: var(--field);
+  color: var(--ink);
+  font-size: .86rem;
+  font-weight: 640;
+  font-variant-numeric: tabular-nums;
+}
+
+.heat-card .heat-year select:hover {
+  border-color: var(--accent);
+}
+
+/* ── Scroller ───────────────────────────────────────────────────────────── */
+
+.heat-card .heat-scroll {
+  display: block;
+  max-width: 100%;
+  min-width: 0;
+  overflow-x: auto;
+  overflow-y: hidden;
+  overscroll-behavior-x: contain;
+  -webkit-overflow-scrolling: touch;
+  scroll-padding-left: calc(var(--gutter) + 8px);
+  padding: 4px 4px 9px 0;
+  scrollbar-width: thin;
+  scrollbar-color: var(--outline) transparent;
+}
+
+.heat-card .heat-scroll::-webkit-scrollbar {
+  height: 8px;
+}
+
+.heat-card .heat-scroll::-webkit-scrollbar-thumb {
+  background: color-mix(in srgb, var(--outline) 55%, transparent);
+  border-radius: 99px;
+}
+
+.heat-card .heat-scroll::-webkit-scrollbar-track {
+  background: transparent;
+}
+
+/* The inner row is as wide as the whole year, so the weekday gutter can stick
+   across the entire scroll range while staying in normal flow. */
+.heat-card .heat-inner {
+  display: flex;
+  align-items: flex-start;
+  width: max-content;
+}
+
+.heat-card .heat-days {
+  position: sticky;
+  left: 0;
+  z-index: 3;
+  flex: none;
+  display: grid;
+  grid-template-rows: repeat(7, var(--cell));
+  gap: var(--gap);
+  align-self: flex-start;
+  width: var(--gutter);
+  box-sizing: border-box;
+  margin: 0;
+  padding: 20px 7px 0 0;
+  /* --surface is translucent in the glass theme; stacking it over the canvas
+     gives an opaque strip so the grid never bleeds through the gutter. */
+  background: linear-gradient(var(--surface), var(--surface)), var(--canvas);
+  color: var(--muted);
+  font-size: 10px;
+  font-weight: 580;
+  line-height: var(--cell);
+  text-align: right;
+  user-select: none;
+  pointer-events: none;
+}
+
+/* While the grid is scrolled, labels can poke out from under the sticky gutter:
+   fade that sliver out instead of showing half a month name. */
+.heat-card .heat-days::after {
+  content: "";
+  position: absolute;
+  top: 0;
+  bottom: 0;
+  left: 100%;
+  width: 14px;
+  background: inherit;
+  -webkit-mask-image: linear-gradient(90deg, #000 0%, #000 12%, transparent 100%);
+  mask-image: linear-gradient(90deg, #000 0%, #000 12%, transparent 100%);
+  opacity: 0;
+  pointer-events: none;
+  transition: opacity .16s ease;
+}
+
+.heat-card .heat-scroll.is-scrolled .heat-days::after {
+  opacity: 1;
+}
+
+.heat-card .heat-calendar {
+  flex: none;
+}
+
+.heat-card .heat-months {
+  position: relative;
+  height: 20px;
+}
+
+.heat-card .heat-month {
+  position: absolute;
+  top: 0;
+  color: var(--muted);
+  font-size: 11px;
+  font-weight: 580;
+  line-height: 20px;
+  letter-spacing: .01em;
+  white-space: nowrap;
+  pointer-events: none;
+}
+
+.heat-card .heat-weeks {
+  display: flex;
+  gap: var(--gap);
+}
+
+.heat-card .heat-week {
+  display: grid;
+  grid-template-rows: repeat(7, var(--cell));
+  gap: var(--gap);
+}
+
+/* ── Cells ──────────────────────────────────────────────────────────────── */
+
+.heat-card .heat-square {
+  display: block;
+  width: var(--cell);
+  height: var(--cell);
+  margin: 0;
+  padding: 0;
+  box-sizing: border-box;
+  border: 1px solid transparent;
+  border-radius: 3px;
+  background: transparent;
+  font: inherit;
+  line-height: 0;
+  appearance: none;
+  -webkit-appearance: none;
+  transition: background-color .12s ease, border-color .12s ease;
+}
+
+.heat-card .heat-square.heat-pad {
+  border-color: transparent;
+  background: transparent;
+  pointer-events: none;
+}
+
+.heat-card .heat-square.heat-0 {
+  background: var(--heat-0);
+  border-color: var(--heat-0-border);
+}
+
+.heat-card .heat-square.heat-1 {
+  background: var(--heat-1);
+  border-color: var(--heat-border-subtle);
+}
+
+.heat-card .heat-square.heat-2 {
+  background: var(--heat-2);
+  border-color: var(--heat-border-subtle);
+}
+
+.heat-card .heat-square.heat-3 {
+  background: var(--heat-3);
+  border-color: var(--heat-border-subtle);
+}
+
+.heat-card .heat-square.heat-4 {
+  background: var(--heat-4);
+  border-color: var(--heat-border-subtle);
+}
+
+.heat-card button.heat-square {
+  cursor: pointer;
+}
+
+.heat-card button.heat-square.is-today {
+  position: relative;
+  z-index: 1;
+  outline: 2px solid var(--heat-today);
+  outline-offset: 1px;
+}
+
+@media (hover: hover) {
+  .heat-card button.heat-square:hover {
+    border-color: var(--heat-outline);
+  }
+}
+
+.heat-card button.heat-square.is-active {
+  position: relative;
+  z-index: 1;
+  border-color: var(--heat-outline);
+  outline: 2px solid var(--heat-outline);
+  outline-offset: 1px;
+}
+
+.heat-card button.heat-square:focus-visible {
+  position: relative;
+  z-index: 2;
+  outline: 2px solid var(--heat-outline);
+  outline-offset: 2px;
+}
+
+/* ── Legend ─────────────────────────────────────────────────────────────── */
+
+.heat-card .heat-footer {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  flex-wrap: wrap;
+  gap: 8px 18px;
+  margin-top: 10px;
+}
+
+.heat-card .heat-legend {
+  display: flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: 4px;
+  color: var(--muted);
+  font-size: .75rem;
+}
+
+.heat-card .heat-legend-word {
+  display: inline;
+  margin-inline: 2px;
+  color: var(--muted);
+  font-size: .75rem;
+  font-weight: 560;
+  line-height: 1.4;
+}
+
+.heat-card .heat-legend .heat-square {
+  display: inline-block;
+  flex: none;
+  width: 11px;
+  height: 11px;
+  border-radius: 3px;
+}
+
+.heat-card .heat-legend-note {
+  color: var(--muted);
+  font-size: .71rem;
+  letter-spacing: .01em;
+  font-variant-numeric: tabular-nums;
+}
+
+/* ── Empty year ─────────────────────────────────────────────────────────── */
+
+.heat-card .heat-empty {
+  display: grid;
+  justify-items: center;
+  gap: 5px;
+  margin: 2px 0;
+  padding: clamp(24px, 6vw, 40px) 16px;
+  border: 1px dashed var(--line);
+  border-radius: 16px;
+  background: color-mix(in srgb, var(--field) 70%, transparent);
+  text-align: center;
+}
+
+.heat-card .heat-empty p {
+  font-weight: 650;
+  letter-spacing: -.01em;
+}
+
+.heat-card .heat-empty span {
+  font-size: .82rem;
+}
+
+/* ── Tooltip (portalled to <body>, therefore not scoped to .heat-card) ──── */
+
+.heat-tooltip {
+  position: fixed;
+  z-index: 80;
+  display: grid;
+  gap: 3px;
+  width: max-content;
+  max-width: min(280px, calc(100vw - 16px));
+  padding: 9px 13px 10px;
+  border-radius: 13px;
+  border: 1px solid var(--heat-tip-border);
+  background: linear-gradient(150deg, color-mix(in srgb, var(--surface) 88%, transparent), color-mix(in srgb, var(--surface) 64%, transparent));
+  -webkit-backdrop-filter: blur(20px) saturate(1.7);
+  backdrop-filter: blur(20px) saturate(1.7);
+  box-shadow: var(--heat-tip-shadow);
+  color: var(--ink);
+  pointer-events: none;
+  text-align: center;
+  font-variant-numeric: tabular-nums;
+  animation: heat-tip-in .12s ease-out;
+}
+
+@keyframes heat-tip-in {
+  from { opacity: 0; }
+  to { opacity: 1; }
+}
+
+.heat-tooltip-date {
+  color: var(--muted);
+  font-size: .72rem;
+  font-weight: 600;
+  letter-spacing: .01em;
+  white-space: nowrap;
+}
+
+.heat-tooltip-value {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  gap: 6px;
+  color: var(--ink);
+  font-size: .9rem;
+  font-weight: 720;
+  white-space: nowrap;
+}
+
+.heat-tooltip-dot {
+  flex: none;
+  width: 9px;
+  height: 9px;
+  border-radius: 3px;
+}
+
+.heat-tooltip-dot.heat-0 {
+  background: var(--heat-0);
+  border: 1px solid var(--heat-0-border);
+}
+
+.heat-tooltip-dot.heat-1 { background: var(--heat-1); }
+.heat-tooltip-dot.heat-2 { background: var(--heat-2); }
+.heat-tooltip-dot.heat-3 { background: var(--heat-3); }
+.heat-tooltip-dot.heat-4 { background: var(--heat-4); }
+
+/* ── Responsive ─────────────────────────────────────────────────────────── */
+
+@media (max-width: 1300px) {
+  .heat-card {
+    --cell: 11px;
+    --gap: 3px;
+    --gutter: 28px;
+  }
+}
+
+@media (max-width: 760px) {
+  .heat-card {
+    --cell: 12px;
+    --gap: 3px;
+    --gutter: 27px;
+  }
+
+  .heat-card .card-heading {
+    margin-bottom: 8px;
+  }
+
+  .heat-card .heat-year select {
+    min-height: 36px;
+    padding: 4px 9px;
+    font-size: .82rem;
+  }
+
+  .heat-card .heat-days {
+    padding-right: 6px;
+    font-size: 9.5px;
+  }
+
+  .heat-card .heat-month {
+    font-size: 10px;
+  }
+
+  .heat-card .heat-footer {
+    margin-top: 8px;
+    gap: 6px 14px;
+  }
+
+  .heat-card .heat-legend,
+  .heat-card .heat-legend-word {
+    font-size: .72rem;
+  }
+
+  .heat-card .heat-legend-note {
+    font-size: .68rem;
+  }
+}

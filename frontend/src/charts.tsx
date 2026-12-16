@@ -1,73 +1,170 @@
-import { useMemo, useRef, useState, type FormEvent, type PointerEvent } from 'react';
+import { useEffect, useLayoutEffect, useMemo, useRef, useState, type PointerEvent, type ReactNode, type RefObject } from 'react';
 import ReactEChartsCore from 'echarts-for-react/lib/core';
 import * as echarts from 'echarts/core';
 import { LineChart, BarChart } from 'echarts/charts';
-import { GridComponent, MarkLineComponent } from 'echarts/components';
+import { GridComponent } from 'echarts/components';
 import { CanvasRenderer } from 'echarts/renderers';
 import { useReducedMotion } from 'motion/react';
-import { Maximize, Minus, Plus } from 'lucide-react';
 import type { Detail, GeoPoint, Series } from './api';
-import { exactClock, measurementAt, parseClock, plotPoints, visiblePoints, windowRange } from './chart-data';
-import { clock, fmt } from './format';
-import { Button, Card, Empty, Field, Row } from './ui';
+import { measurementAt, plotPoints, visiblePoints } from './chart-data';
+import { clock, dateText, fmt } from './format';
+import { Button, Card, Empty, Row } from './ui';
 
-echarts.use([LineChart, BarChart, GridComponent, MarkLineComponent, CanvasRenderer]);
-const colors = ['#b2a1ff', '#62dbc0', '#ff9bac', '#8cc8ff', '#f7be76', '#f2a9fa'];
-const themeInk = { dark: '#bebcd3', light: '#4b4863' };
-const themeGrid = { dark: '#36334d', light: '#ddd9eb' };
+echarts.use([LineChart, BarChart, GridComponent, CanvasRenderer]);
+
+// Светлая палитра — спокойные зелёные, бирюзовые и ягодные оттенки на светлом поле.
+const palette = {
+  light: {
+    ink: '#4e645b',
+    axis: 'rgba(20,35,29,.22)',
+    grid: 'rgba(20,35,29,.09)',
+    series: ['#4f7a24', '#1d8f8b', '#b85c68', '#4c78c9', '#a86a1f', '#7a65bd'],
+    bar: '#b7cda2',
+    barActive: '#4f7a24',
+  },
+  dark: {
+    ink: '#bebcd3',
+    axis: '#4c4966',
+    grid: '#36334d',
+    series: ['#b2a1ff', '#62dbc0', '#ff9bac', '#8cc8ff', '#f7be76', '#f2a9fa'],
+    bar: '#8470bf',
+    barActive: '#c3b4ff',
+  },
+};
+
+const clamp = (value: number, min: number, max: number) => Math.max(min, Math.min(max, value));
+
+// Краткое удержание последнего значения, чтобы подсказка успела плавно растаять
+// после отпускания, а затем её содержимое очищалось.
+function useHeld<T>(active: T | null, delay = 220): T | null {
+  const [held, setHeld] = useState<T | null>(active);
+  const last = useRef<T | null>(active);
+  const holding = useRef(active !== null);
+  if (active !== null) last.current = active;
+  useLayoutEffect(() => {
+    if (active !== null) { holding.current = true; return; }
+    if (!holding.current) return;
+    holding.current = false;
+    setHeld(last.current);
+    const timer = window.setTimeout(() => setHeld(null), delay);
+    return () => window.clearTimeout(timer);
+  }, [active, delay]);
+  return active ?? held;
+}
+
+// Плавающая стеклянная подсказка: абсолютная внутри области графика, позиция
+// пересчитывается по фактическому размеру текста и ограничивается контейнером.
+function ChartTip({ anchor, plotRef, light, children }: {
+  anchor: { x: number; y: number } | null;
+  plotRef: RefObject<HTMLDivElement | null>;
+  light: boolean;
+  children: ReactNode;
+}) {
+  const ref = useRef<HTMLDivElement>(null);
+  useLayoutEffect(() => {
+    const tip = ref.current;
+    const plot = plotRef.current;
+    if (!tip || !plot || !anchor) return;
+    const box = plot.getBoundingClientRect();
+    const size = tip.getBoundingClientRect();
+    const width = Math.max(1, box.width);
+    const height = Math.max(1, box.height);
+    const pad = 8;
+    const gap = 14;
+    let left = anchor.x + gap;
+    if (left + size.width > width - pad) left = anchor.x - size.width - gap;
+    left = clamp(left, pad, Math.max(pad, width - size.width - pad));
+    let top = anchor.y - size.height - gap;
+    if (top < pad) top = anchor.y + gap + 6;
+    top = clamp(top, pad, Math.max(pad, height - size.height - pad));
+    // Если после прижатия к краю подсказка всё же накрыла бы точку/палец — сдвигаем вбок.
+    if (left <= anchor.x && anchor.x <= left + size.width && top <= anchor.y && anchor.y <= top + size.height) {
+      if (anchor.x + gap + size.width <= width - pad) left = anchor.x + gap;
+      else if (anchor.x - gap - size.width >= pad) left = anchor.x - gap - size.width;
+    }
+    tip.style.left = `${Math.round(left)}px`;
+    tip.style.top = `${Math.round(top)}px`;
+  });
+  return <div ref={ref} className={`chart-tooltip${anchor ? ' is-visible' : ''}`} data-testid="chart-tooltip"
+    data-tone={light ? 'light' : 'dark'} aria-hidden={anchor ? undefined : true}>{children}</div>;
+}
 
 export function Timeline({ detail, timezone, light = false }: { detail: Detail; timezone: string; light?: boolean }) {
   const reduced = useReducedMotion();
+  const tone = palette[light ? 'light' : 'dark'];
+  const plotRef = useRef<HTMLDivElement>(null);
+  const pointer = useRef<number | null>(null);
+  const [active, setActive] = useState<{ x: number; px: number; py: number; mode: 'pointer' | 'keyboard' } | null>(null);
+  const shown = useHeld(active);
   const series = useMemo(() => (detail.series ?? []).filter(s => s.points?.length)
-    .map((s, index) => ({ ...s, color: light ? ['#653bbd', '#007660', '#ae3455', '#245cb2', '#8b5000', '#94369c'][index % 6] : colors[index % 6], data: plotPoints(s, detail.kind) })), [detail, light]);
+    .map((s, index) => ({ ...s, color: tone.series[index % tone.series.length], data: plotPoints(s, detail.kind) })), [detail, light]);
   const total = Math.max(1, detail.duration, ...series.map(s => s.data.at(-1)?.[0] ?? 0));
   const [selected, setSelected] = useState(() => series.slice(0, 2).map(s => s.id));
-  const [range, setRange] = useState<[number, number]>([0, total]);
-  const [cursor, setCursor] = useState<number>();
-  const pointers = useRef(new Map<number, number>());
-  const gesture = useRef<{ width: number; left: number; midpoint: number; distance: number; range: [number, number] } | null>(null);
+  useEffect(() => {
+    const ids = series.map(s => s.id);
+    setSelected(current => current.length && current.every(id => ids.includes(id)) ? current : ids.slice(0, 2));
+  }, [series]);
   const visible = useMemo(() => series.filter(s => selected.includes(s.id)).map(s => ({
-    ...s, plot: visiblePoints(s.data, range, s.step),
-  })), [series, selected, range]);
+    ...s, plot: visiblePoints(s.data, [0, total], s.step),
+  })), [series, selected, total]);
   const leftPad = visible[0]?.value_labels ? 84 : 56;
   const rightPad = visible.length > 1 ? 56 : 18;
   const dateFormat = useMemo(() => new Intl.DateTimeFormat('ru-RU', detail.kind === 'trend'
     ? { day: '2-digit', month: '2-digit', timeZone: 'UTC' }
     : { hour: '2-digit', minute: '2-digit', timeZone: timezone }), [detail.kind, timezone]);
-  const xLabel = (x: number) => detail.kind === 'activity' || !detail.start ? clock(x) : dateFormat.format(new Date((detail.start + x) * 1000));
-  const span = range[1] - range[0];
-  const zoom = (factor: number) => setRange(windowRange(range[0] + span * (1 - factor) / 2, span * factor, total));
-  const limits = (node: HTMLElement) => {
-    const rect = node.getBoundingClientRect();
-    return { left: rect.left + leftPad, width: Math.max(1, rect.width - leftPad - rightPad) };
+  const tipFormat = useMemo(() => new Intl.DateTimeFormat('ru-RU', detail.kind === 'trend'
+    ? { day: '2-digit', month: '2-digit', timeZone: 'UTC' }
+    : detail.kind === 'activity' ? { hour: '2-digit', minute: '2-digit', timeZone: timezone }
+      : { day: '2-digit', month: '2-digit', hour: '2-digit', minute: '2-digit', timeZone: timezone }), [detail.kind, timezone]);
+  const tipLabel = (x: number) => detail.kind === 'activity' || !detail.start ? clock(x) : tipFormat.format(new Date((detail.start + x) * 1000));
+
+  const option = useMemo(() => {
+    const xLabel = (x: number) => detail.kind === 'activity' || !detail.start ? clock(x) : dateFormat.format(new Date((detail.start + x) * 1000));
+    return {
+      animation: !reduced, animationDuration: 300, animationDurationUpdate: 0,
+      grid: { left: leftPad, right: rightPad, top: 16, bottom: 30 },
+      xAxis: { type: 'value', min: 0, max: total, splitNumber: 4,
+        axisLabel: { color: tone.ink, formatter: xLabel, hideOverlap: true, margin: 10 },
+        axisTick: { show: false }, splitLine: { show: false }, axisLine: { lineStyle: { color: tone.axis } } },
+      yAxis: visible.map((s, i) => ({
+        type: 'value', show: i < 2, position: i === 0 ? 'left' : 'right', scale: true, splitNumber: 4, minInterval: s.value_labels ? 1 : 0,
+        min: s.value_labels ? Math.min(...Object.keys(s.value_labels).map(Number)) : undefined,
+        max: s.value_labels ? Math.max(...Object.keys(s.value_labels).map(Number)) : undefined,
+        axisLabel: { color: s.color, formatter: (v: number) => s.value_labels ? s.value_labels[v] ?? '' : fmt(v, 2), margin: 8 },
+        axisLine: { show: false }, axisTick: { show: false },
+        interval: s.value_labels ? 1 : undefined,
+        splitLine: { show: i === 0, lineStyle: { color: tone.grid } },
+      })),
+      series: visible.map((s, i) => ({ id: s.id, name: s.name, type: 'line', yAxisIndex: i,
+        data: s.plot, step: s.step ? 'end' : false, connectNulls: false, showSymbol: !s.step && s.plot.length < 36,
+        symbolSize: 5, color: s.color, lineStyle: { width: 2 }, clip: true,
+        areaStyle: i === 0 && !s.step ? { opacity: light ? .1 : .09 } : undefined,
+        silent: true, emphasis: { disabled: true }, z: 2,
+      })),
+    };
+  }, [visible, total, reduced, light, leftPad, rightPad, detail.kind, detail.start, dateFormat, tone]);
+
+  const scrubAt = (event: PointerEvent<HTMLDivElement>) => {
+    const rect = event.currentTarget.getBoundingClientRect();
+    const track = Math.max(1, rect.width - leftPad - rightPad);
+    const ratio = clamp((event.clientX - rect.left - leftPad) / track, 0, 1);
+    return { x: ratio * total, px: clamp(event.clientX - rect.left, 0, rect.width),
+      py: clamp(event.clientY - rect.top, 0, rect.height), mode: 'pointer' as const };
   };
-  const inspect = (event: PointerEvent<HTMLElement>) => {
-    const { left, width } = limits(event.currentTarget);
-    setCursor(range[0] + Math.max(0, Math.min(1, (event.clientX - left) / width)) * span);
+  const endPointer = (event: PointerEvent<HTMLDivElement>, releaseCapture: boolean) => {
+    if (pointer.current !== event.pointerId) return;
+    pointer.current = null;
+    if (releaseCapture && event.currentTarget.hasPointerCapture?.(event.pointerId)) {
+      try { event.currentTarget.releasePointerCapture(event.pointerId); } catch { /* pointer already released */ }
+    }
+    setActive(null);
   };
-  const option = {
-    animation: !reduced, animationDuration: 300, animationDurationUpdate: 0,
-    grid: { left: leftPad, right: rightPad, top: 16, bottom: 30 },
-    xAxis: { type: 'value', min: range[0], max: range[1], splitNumber: 4,
-      axisLabel: { color: themeInk[light ? 'light' : 'dark'], formatter: xLabel, hideOverlap: true },
-      axisTick: { show: false }, splitLine: { show: false } },
-    yAxis: visible.map((s, i) => ({
-      type: 'value', show: i < 2, position: i === 0 ? 'left' : 'right', scale: true, splitNumber: 4, minInterval: s.value_labels ? 1 : 0,
-      min: s.value_labels ? Math.min(...Object.keys(s.value_labels).map(Number)) : undefined,
-      max: s.value_labels ? Math.max(...Object.keys(s.value_labels).map(Number)) : undefined,
-      axisLabel: { color: s.color, formatter: (v: number) => s.value_labels ? s.value_labels[v] ?? '' : fmt(v, 2) },
-      interval: s.value_labels ? 1 : undefined,
-      splitLine: { show: i === 0, lineStyle: { color: themeGrid[light ? 'light' : 'dark'] } },
-    })),
-    series: visible.map((s, i) => ({ id: s.id, name: s.name, type: 'line', yAxisIndex: i,
-      data: s.plot, step: s.step ? 'end' : false, connectNulls: false, showSymbol: !s.step && s.plot.length < 36,
-      symbolSize: 5, color: s.color, lineStyle: { width: 2 }, clip: true,
-      areaStyle: i === 0 && !s.step ? { opacity: .09 } : undefined, silent: true,
-      markLine: i === 0 ? { animation: false, symbol: 'none', label: { show: false }, lineStyle: { color: themeInk[light ? 'light' : 'dark'] },
-         data: cursor !== undefined && cursor >= range[0] && cursor <= range[1] ? [{ xAxis: cursor }] : [] }
-        : undefined,
-    })),
-  };
+  useEffect(() => {
+    const cancel = () => { pointer.current = null; setActive(null); };
+    window.addEventListener('blur', cancel);
+    return () => window.removeEventListener('blur', cancel);
+  }, []);
+
   if (!series.length) return <><Empty>Для этой записи нет доступных временных рядов.</Empty><Notes notes={detail.notes} /></>;
   return <div className="chart-section stack">
     <div className="chart-toolbar">
@@ -75,85 +172,71 @@ export function Timeline({ detail, timezone, light = false }: { detail: Detail; 
         onClick={() => setSelected(ids => ids.includes(s.id) ? ids.filter(id => id !== s.id) : [...ids, s.id])}>
         <span className="series-dot" style={{ backgroundColor: s.color }} />{s.name}{s.unit && ` · ${s.unit}`}
       </Button>)}</div>
-      <div className="zoom-controls"><Button className="icon-button" aria-label="Приблизить" onClick={() => zoom(.5)}><Plus size={18} /></Button>
-        <Button className="icon-button" aria-label="Отдалить" onClick={() => zoom(2)}><Minus size={18} /></Button>
-        <Button className="icon-button" aria-label="Показать весь график" onClick={() => setRange([0, total])}><Maximize size={17} /></Button></div>
     </div>
     {visible.length ? <>
-      <p className="muted text-xs">Слева: {visible[0].name}{visible[0].unit && `, ${visible[0].unit}`}.
+      <p className="chart-hint muted text-xs">Слева: {visible[0].name}{visible[0].unit && `, ${visible[0].unit}`}.
         {visible[1] && ` Справа: ${visible[1].name}${visible[1].unit ? `, ${visible[1].unit}` : ''}.`}
-        {visible.length > 2 && ' Остальные ряды — со своими шкалами; значения показаны под графиком.'}</p>
-      <div className="chart-plot" data-testid="timeline" role="group" aria-label={`Временные ряды: ${detail.title}`}
+        {visible.length > 2 && ' Остальные ряды — со своими шкалами.'}
+        {' '}Нажмите и удерживайте график, чтобы увидеть значения.</p>
+      <div className="chart-plot" ref={plotRef} data-testid="timeline" data-tone={light ? 'light' : 'dark'} role="group" tabIndex={0}
+        aria-label={`${detail.title}: временные ряды. Нажмите и удерживайте график или используйте стрелки влево и вправо, чтобы увидеть значения.`}
         onPointerDown={event => {
-          if (event.pointerType === 'mouse') { inspect(event); return; }
-          event.currentTarget.setPointerCapture(event.pointerId);
-          pointers.current.set(event.pointerId, event.clientX);
-          if (pointers.current.size === 2) {
-            const [a, b] = [...pointers.current.values()];
-            gesture.current = { ...limits(event.currentTarget), midpoint: (a + b) / 2, distance: Math.max(10, Math.abs(a - b)), range };
-          } else if (pointers.current.size === 1) inspect(event);
+          if (event.pointerType === 'mouse' && event.button !== 0) return;
+          if (pointer.current !== null) return;
+          pointer.current = event.pointerId;
+          try { event.currentTarget.setPointerCapture(event.pointerId); } catch { /* ignore */ }
+          setActive(scrubAt(event));
         }}
         onPointerMove={event => {
-          if (event.pointerType === 'mouse') { inspect(event); return; }
-          if (!pointers.current.has(event.pointerId)) return;
-          pointers.current.set(event.pointerId, event.clientX);
-          const g = gesture.current;
-          if (!g) { if (pointers.current.size === 1) inspect(event); return; }
-          const [a, b] = [...pointers.current.values()];
-          if (b === undefined) return;
-          const originalSpan = g.range[1] - g.range[0];
-          const desired = originalSpan * g.distance / Math.max(10, Math.abs(a - b));
-          const newSpan = windowRange(0, desired, total)[1];
-          const anchor = g.range[0] + (g.midpoint - g.left) / g.width * originalSpan;
-          setRange(windowRange(anchor - ((a + b) / 2 - g.left) / g.width * newSpan, newSpan, total));
-          setCursor(undefined);
+          if (pointer.current !== event.pointerId) return;
+          if (event.pointerType === 'mouse' && event.buttons === 0) { endPointer(event, true); return; }
+          const rect = event.currentTarget.getBoundingClientRect();
+          if (event.clientX < rect.left || event.clientX > rect.right || event.clientY < rect.top || event.clientY > rect.bottom) {
+            setActive(null);
+            return;
+          }
+          setActive(scrubAt(event));
         }}
-        onLostPointerCapture={event => { pointers.current.delete(event.pointerId); if (pointers.current.size < 2) gesture.current = null; }}>
+        onPointerUp={event => endPointer(event, true)}
+        onPointerCancel={event => endPointer(event, true)}
+        onLostPointerCapture={event => endPointer(event, false)}
+        onPointerLeave={event => { if (pointer.current === event.pointerId) setActive(null); }}
+        onContextMenu={event => event.preventDefault()}
+        onBlur={() => { if (active?.mode === 'keyboard') setActive(null); }}
+        onKeyDown={event => {
+          if (event.key === 'Escape') { if (active) { setActive(null); event.preventDefault(); } return; }
+          if (event.key !== 'ArrowLeft' && event.key !== 'ArrowRight' && event.key !== 'Home' && event.key !== 'End') return;
+          event.preventDefault();
+          const rect = event.currentTarget.getBoundingClientRect();
+          const track = Math.max(1, rect.width - leftPad - rightPad);
+          const step = Math.max(1, total / 60);
+          const from = active?.mode === 'keyboard' ? active.x : total / 2;
+          const x = event.key === 'Home' ? 0 : event.key === 'End' ? total
+            : clamp(from + (event.key === 'ArrowLeft' ? -step : step), 0, total);
+          setActive({ x, px: leftPad + (x / total) * track, py: Math.round(rect.height * 0.4), mode: 'keyboard' });
+        }}>
         <ReactEChartsCore echarts={echarts} option={option} replaceMerge={['yAxis', 'series']} lazyUpdate style={{ height: 'clamp(195px, 25dvh, 255px)' }} />
-      </div>
-      <div className="chart-range muted">
-        <span data-testid="chart-range">{xLabel(range[0])} — {xLabel(range[1])} · участок {exactClock(span)}</span>
-        <div className="actions"><Button disabled={range[0] <= 0} onClick={() => setRange(windowRange(range[0] - span * .4, span, total))}>← Раньше</Button>
-          <Button disabled={range[1] >= total} onClick={() => setRange(windowRange(range[0] + span * .4, span, total))}>Позже →</Button></div>
-      </div>
-      {detail.kind !== 'trend' && <ExactRange range={range} total={total} onChange={setRange} />}
-      <label className="field text-sm">Указатель времени
-        <input type="range" min={range[0]} max={range[1]} step={Math.max(1, Math.round(span / 500))} value={Math.max(range[0], Math.min(range[1], cursor ?? range[0]))}
-          aria-valuetext={xLabel(cursor == null || cursor < range[0] || cursor > range[1] ? range[0] : cursor)}
-          onChange={event => setCursor(Number(event.target.value))} />
-      </label>
-      <div className="chart-readout">
-        <strong>{cursor === undefined ? 'Значения на графике' : xLabel(cursor)}</strong>
-        {visible.map(s => {
-          const value = cursor === undefined ? null : measurementAt(s.data, cursor, s.step);
-          return <span key={s.id}><i className="series-dot" style={{ backgroundColor: s.color }} />{s.name}: {value == null ? '—' : s.value_labels?.[value] ?? `${fmt(value, 2)} ${s.unit}`}</span>;
-        })}
+        <div className="chart-layer" aria-hidden="true" style={{ left: leftPad, right: rightPad, top: 16, bottom: 30 }}>
+          <span className={`chart-cursor${active ? ' is-visible' : ''}`} style={{ left: `${(shown ? shown.x / total : 0) * 100}%` }} />
+        </div>
+        <div className="chart-hit" data-testid="chart-hover-zone" aria-hidden="true" />
+        <ChartTip anchor={active ? { x: active.px, y: active.py } : null} plotRef={plotRef} light={light}>
+          {shown && <>
+            <div className="chart-tooltip__time">{tipLabel(shown.x)}</div>
+            {visible.map(s => {
+              const value = measurementAt(s.data, shown.x, s.step);
+              return <div className="chart-tooltip__row" key={s.id}>
+                <i className="chart-tooltip__dot" style={{ backgroundColor: s.color }} />
+                <span className="chart-tooltip__label">{s.name}</span>
+                <strong className="chart-tooltip__value">{value == null ? '—' : s.value_labels?.[value] ?? `${fmt(value, 2)}${s.unit ? ` ${s.unit}` : ''}`}</strong>
+              </div>;
+            })}
+          </>}
+        </ChartTip>
       </div>
     </> : <Empty>Выберите хотя бы один ряд.</Empty>}
     <Notes notes={detail.notes} />
   </div>;
-}
-
-function ExactRange({ range, total, onChange }: { range: [number, number]; total: number; onChange: (range: [number, number]) => void }) {
-  const [draft, setDraft] = useState<{ range: typeof range; start: string; end: string; error?: boolean }>();
-  const fields = draft?.range === range ? draft : { range, start: exactClock(range[0]), end: exactClock(range[1]) };
-  function submit(event: FormEvent) {
-    event.preventDefault();
-    const from = parseClock(fields.start), to = parseClock(fields.end);
-    if (from === null || to === null || to <= from || to > Math.round(total)) {
-      setDraft({ ...fields, error: true });
-      return;
-    }
-    onChange(windowRange(from, Math.min(to, total) - from, total));
-  }
-  return <form className="stack" onSubmit={submit}>
-    <div className="chart-exact">
-      <Field label="Начало участка"><input value={fields.start} onChange={e => setDraft({ ...fields, start: e.target.value })} placeholder="00:00:00" /></Field>
-      <Field label="Конец участка"><input value={fields.end} onChange={e => setDraft({ ...fields, end: e.target.value })} placeholder="01:40:00" /></Field>
-      <Button type="submit">Показать участок</Button>
-    </div>
-    {fields.error && <p className="error" role="alert">Укажите начало и конец в формате ЧЧ:ММ:СС, в пределах записи.</p>}
-  </form>;
 }
 
 function Notes({ notes }: { notes: Detail['notes'] }) {
@@ -164,28 +247,111 @@ export function TrendBars({ values, label, light = false, unit = 'ч' }: {
   values: { date: string; value: number | null }[]; label: string; light?: boolean; unit?: string;
 }) {
   const reduced = useReducedMotion();
-  const [index, setIndex] = useState(values.length - 1);
-  if (!values.some(item => item.value != null)) return <Empty>Пока нет измерений за этот период.</Empty>;
-  const item = values[Math.min(index, values.length - 1)];
-  const select = ({ dataIndex }: { dataIndex?: number }) => {
-    if (dataIndex !== undefined && values[dataIndex]) setIndex(dataIndex);
-  };
-  const option = {
-    animation: !reduced,
+  const tone = palette[light ? 'light' : 'dark'];
+  const plotRef = useRef<HTMLDivElement>(null);
+  const pointer = useRef<number | null>(null);
+  const [active, setActive] = useState<{ index: number; px: number; py: number; mode: 'pointer' | 'keyboard' } | null>(null);
+  const shown = useHeld(active);
+  const count = values.length;
+  const activeIndex = active && count ? Math.min(active.index, count - 1) : null;
+  const tipItem = shown && count ? values[Math.min(shown.index, count - 1)] : null;
+
+  const option = useMemo(() => ({
+    animation: !reduced, animationDuration: 260, animationDurationUpdate: 0,
     grid: { top: 16, bottom: 30, left: 44, right: 14 },
     xAxis: { type: 'category', data: values.map(item => `${item.date.slice(8)}.${item.date.slice(5, 7)}`),
-      axisLabel: { color: themeInk[light ? 'light' : 'dark'], hideOverlap: true } },
-    yAxis: { type: 'value', axisLabel: { color: themeInk[light ? 'light' : 'dark'] }, splitLine: { lineStyle: { color: themeGrid[light ? 'light' : 'dark'] } } },
-    series: [{ type: 'bar', data: values.map((entry, i) => ({ value: entry.value, itemStyle: {
-      color: light ? (i === index ? '#5730aa' : '#8065c0') : (i === index ? '#c3b4ff' : '#8470bf'), borderRadius: [5, 5, 0, 0],
-    } })), barMaxWidth: 28 }],
+      axisLabel: { color: tone.ink, hideOverlap: true, margin: 10 },
+      axisLine: { lineStyle: { color: tone.axis } }, axisTick: { show: false } },
+    yAxis: { type: 'value', axisLabel: { color: tone.ink }, axisLine: { show: false }, axisTick: { show: false },
+      splitLine: { lineStyle: { color: tone.grid } } },
+    series: [{ type: 'bar', silent: true, emphasis: { disabled: true }, barMaxWidth: 28,
+      data: values.map((entry, i) => ({ value: entry.value, itemStyle: {
+        color: i === activeIndex ? tone.barActive : tone.bar, borderRadius: [5, 5, 0, 0],
+      } })),
+    }],
+  }), [values, activeIndex, reduced, light, tone]);
+
+  useEffect(() => {
+    const cancel = () => { pointer.current = null; setActive(null); };
+    window.addEventListener('blur', cancel);
+    return () => window.removeEventListener('blur', cancel);
+  }, []);
+
+  if (!values.some(item => item.value != null)) return <Empty>Пока нет измерений за этот период.</Empty>;
+
+  const barAt = (event: PointerEvent<HTMLDivElement>) => {
+    const rect = event.currentTarget.getBoundingClientRect();
+    const track = Math.max(1, rect.width - 44 - 14);
+    const ratio = clamp((event.clientX - rect.left - 44) / track, 0, 0.9999);
+    return { index: Math.min(count - 1, Math.floor(ratio * count)), px: clamp(event.clientX - rect.left, 0, rect.width),
+      py: clamp(event.clientY - rect.top, 0, rect.height), mode: 'pointer' as const };
+  };
+  const endPointer = (event: PointerEvent<HTMLDivElement>, releaseCapture: boolean) => {
+    if (pointer.current !== event.pointerId) return;
+    pointer.current = null;
+    if (releaseCapture && event.currentTarget.hasPointerCapture?.(event.pointerId)) {
+      try { event.currentTarget.releasePointerCapture(event.pointerId); } catch { /* pointer already released */ }
+    }
+    setActive(null);
   };
   return <div className="stack" role="group" aria-label={label}>
-    <ReactEChartsCore echarts={echarts} option={option} style={{ height: 206 }}
-      onEvents={{ click: select, mouseover: select }} />
-    <label className="field text-sm">Дата · {item.date} · {item.value == null ? 'нет данных' : `${fmt(item.value, 1)} ${unit}`}
-      <input type="range" min={0} max={values.length - 1} value={index} onChange={event => setIndex(Number(event.target.value))} />
-    </label>
+    <div className="bar-chart" ref={plotRef} data-testid="trend-bars" data-tone={light ? 'light' : 'dark'} role="group" tabIndex={0}
+      aria-label={`${label}: нажмите и удерживайте столбец или используйте стрелки влево и вправо, чтобы увидеть значение.`}
+      onPointerDown={event => {
+        if (event.pointerType === 'mouse' && event.button !== 0) return;
+        if (pointer.current !== null) return;
+        pointer.current = event.pointerId;
+        try { event.currentTarget.setPointerCapture(event.pointerId); } catch { /* ignore */ }
+        setActive(barAt(event));
+      }}
+      onPointerMove={event => {
+        if (pointer.current !== event.pointerId) return;
+        if (event.pointerType === 'mouse' && event.buttons === 0) { endPointer(event, true); return; }
+        const rect = event.currentTarget.getBoundingClientRect();
+        if (event.clientX < rect.left || event.clientX > rect.right || event.clientY < rect.top || event.clientY > rect.bottom) {
+          setActive(null);
+          return;
+        }
+        setActive(barAt(event));
+      }}
+      onPointerUp={event => endPointer(event, true)}
+      onPointerCancel={event => endPointer(event, true)}
+      onLostPointerCapture={event => endPointer(event, false)}
+      onPointerLeave={event => { if (pointer.current === event.pointerId) setActive(null); }}
+      onContextMenu={event => event.preventDefault()}
+      onBlur={() => { if (active?.mode === 'keyboard') setActive(null); }}
+      onKeyDown={event => {
+        if (event.key === 'Escape') { if (active) { setActive(null); event.preventDefault(); } return; }
+        if (event.key !== 'ArrowLeft' && event.key !== 'ArrowRight' && event.key !== 'Home' && event.key !== 'End') return;
+        event.preventDefault();
+        const rect = event.currentTarget.getBoundingClientRect();
+        const track = Math.max(1, rect.width - 44 - 14);
+        const from = active?.mode === 'keyboard' ? active.index : count - 1;
+        const index = event.key === 'Home' ? 0 : event.key === 'End' ? count - 1
+          : clamp(from + (event.key === 'ArrowLeft' ? -1 : 1), 0, count - 1);
+        setActive({ index, px: 44 + (index + .5) / Math.max(1, count) * track, py: Math.round(rect.height * 0.42), mode: 'keyboard' });
+      }}>
+      <ReactEChartsCore echarts={echarts} option={option} style={{ height: 206 }} />
+      <div className="chart-layer" aria-hidden="true" style={{ left: 44, right: 14, top: 16, bottom: 30 }}>
+        <span className={`bar-band${active ? ' is-visible' : ''}`} style={{
+          left: `${(shown ? Math.min(shown.index, count - 1) : 0) * 100 / Math.max(1, count)}%`,
+          width: `${100 / Math.max(1, count)}%`,
+          background: light ? 'rgba(79,122,36,.1)' : 'rgba(195,180,255,.12)',
+        }} />
+      </div>
+      <div className="chart-hit" data-testid="chart-hover-zone" aria-hidden="true" />
+      <ChartTip anchor={active ? { x: active.px, y: active.py } : null} plotRef={plotRef} light={light}>
+        {tipItem && <>
+          <div className="chart-tooltip__time">{dateText(tipItem.date, { day: 'numeric', month: 'long', year: 'numeric' })}</div>
+          <div className="chart-tooltip__row">
+            <i className="chart-tooltip__dot" style={{ backgroundColor: tone.barActive }} />
+            <span className="chart-tooltip__label">{label}</span>
+            <strong className="chart-tooltip__value">{tipItem.value == null ? 'нет данных' : `${fmt(tipItem.value, 1)}${unit ? ` ${unit}` : ''}`}</strong>
+          </div>
+        </>}
+      </ChartTip>
+    </div>
+    <p className="chart-hint muted text-xs">Нажмите и удерживайте столбец, чтобы увидеть значение.</p>
   </div>;
 }
 

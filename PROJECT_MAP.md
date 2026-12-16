@@ -62,3 +62,14 @@ Official browser OAuth requires Garmin Developer Program application credentials
 - `internal/store/coaching.go`, `internal/store/store.go`: per-assignment queue status, durable client edit/deletion events, idempotent restoration and new local IDs for deleted plans. No background resend.
 - `internal/app/connect.go`: account-scoped last successful watch, legacy ledger recovery, own-device validation and conservative selection when history is absent.
 - Редактор этапов: `frontend/src/workout-model.ts` — спортивные наборы условий/целей и начальные силовые/плавательные этапы; `internal/model/details.go` — вес, RPE, темп повторения; `internal/workout/workout.go:StepNotes` — перенос этих подсказок в FIT/Connect как текстовые инструкции. Тесты `internal/workout/workout_test.go` и `internal/connect/payload_test.go` проверяют экспорт и валидацию.
+
+## React Liquid Glass redesign (2026-12-16, `feature/react-liquid-glass`)
+
+- `frontend/src/liquid-glass.css`: принудительно светлая Liquid Glass-тема поверх React-приложения — токены, дрейфующий фон, стеклянные поверхности, сайдбар/мобильная навигация, шапка, кнопки, поля, строки, фолды, календарь, профиль, адаптивность и анимации. `frontend/src/main.tsx` фиксирует `data-theme="light"` и подключает тематические CSS-слои.
+- `frontend/src/overview.tsx`, `overview.css`: обзор из семи виджетов с Radix-подсказками, count-up, кольцом шагов, сегментами сна, батареей, спарклайнами и мини-барами; удалены «Календарь движения», «Активность за неделю» и «Последняя ночь»; предстоящие тренировки выделены в отдельный блок с `openPlan`/`onWorkouts`.
+- `frontend/src/charts.tsx`, `charts.css`: press/drag-инспекция только во время нажатия/ведения (touch или зажатая мышь), плавающий glass-tooltip, без `input[type=range]`, `chart-range`, zoom/exact-контролов и hover-подсказок; светлая палитра; `data-testid="timeline"`, `trend-bars`, `chart-tooltip`.
+- `frontend/src/ui.tsx` (Modal), `sheet.css`: убраны все крестики; `.sheet-chrome` с grabber и подсказкой; swipe-up с follow-finger и пружинным возвратом, mobile bottom-sheet, overlay/Escape/focus return, вложенные Confirm.
+- `frontend/src/heatmap.tsx`, `heatmap.css`: GitHub-style активность по дням — 53×7, месяцы, дни недели, 5 уровней, выбор года, плавающий tooltip, roving tabindex, мобильный горизонтальный скролл; без постоянной строки с датой и месячного фильтра.
+- `frontend/src/plan-editor.tsx`, `workout.css`: «Карта тренировки» (`data-testid="workout-map"`) со всеми этапами и вложенными repeat-группами; читаемые glass-карточки шагов; светлый прогноз с зарезервированной высотой.
+- `frontend/tests/browser.mjs`: Playwright-покрытие обзора, press/drag-графиков, свайп-модалок, GitHub-активности, карты этапов, плана/FIT, Garmin MFA, мобильной версии и axe WCAG AA.
+- `docs/LIQUID_GLASS.md`: описание темы, жестов, файлов, проверок и галерея скриншотов.

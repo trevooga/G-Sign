@@ -1,6 +1,6 @@
-import { useEffect, useState } from 'react';
+import { useEffect, useState, type ReactNode } from 'react';
 import { motion, useReducedMotion } from 'motion/react';
-import { Flag, Play } from 'lucide-react';
+import { ArrowDown, ArrowUp, ChevronDown, Clock, Copy, Repeat, Route, Target as TargetIcon, Trash2 } from 'lucide-react';
 import { api, type Criterion, type Plan, type Step, type Target, type Workout } from './api';
 import { sportNames } from './activity';
 import { fmt } from './format';
@@ -18,6 +18,28 @@ function serializeStep({ key: _key, steps, ...step }: DraftStep): Step {
 }
 function options(labels: Record<string, string>, allowed: string[], current: string) {
   return Object.fromEntries([...new Set([...allowed, current])].filter(Boolean).map(key => [key, labels[key] ?? key]));
+}
+function plural(n: number, one: string, few: string, many: string) {
+  const mod10 = n % 10;
+  const mod100 = n % 100;
+  if (mod10 === 1 && mod100 !== 11) return one;
+  if (mod10 >= 2 && mod10 <= 4 && (mod100 < 10 || mod100 >= 20)) return few;
+  return many;
+}
+/** «↻ 5 кругов» для бега и «↻ 5 подходов» для силовой; для не-счётчика — как в критерии. */
+function repeatLabel(step: Step, sport: string) {
+  if (step.repeat.type !== 'count') return `↻ ${durationText(step.repeat)}`;
+  const count = step.repeat.value ?? 0;
+  const unit = sport === 'training' ? plural(count, 'подход', 'подхода', 'подходов') : plural(count, 'круг', 'круга', 'кругов');
+  return `↻ ${count} ${unit}`;
+}
+function stepExtras(step: Step) {
+  const extras: string[] = [];
+  if (step.effort != null) extras.push(`RPE ${step.effort}`);
+  if (step.weight_kg != null) extras.push(`${step.weight_kg} кг`);
+  if (step.tempo) extras.push(`темп ${step.tempo}`);
+  if (step.equipment && step.equipment !== 'none') extras.push((equipment as Record<string, string>)[step.equipment] ?? step.equipment);
+  return extras;
 }
 function Select({ label, value, choices, change }: { label: string; value: string | number; choices: Record<string, string>; change: (value: string) => void }) {
   return <Field label={label}><select value={value} onChange={event => change(event.target.value)}>{Object.entries(choices).map(([key, text]) =>
@@ -70,8 +92,8 @@ function TargetFields({ target, sport, onChange }: { target: Target; sport: stri
   </>;
 }
 
-function StepList({ steps, update, sport, depth = 0, selected, select }: {
-  steps: DraftStep[]; update: (steps: DraftStep[]) => void; sport: string; depth?: number; selected?: number; select: (key: number) => void;
+function StepList({ steps, update, sport, depth = 0, selected, select, prefix = '' }: {
+  steps: DraftStep[]; update: (steps: DraftStep[]) => void; sport: string; depth?: number; selected?: number; select: (key: number) => void; prefix?: string;
 }) {
   const reduced = useReducedMotion();
   function add(kind: string) {
@@ -79,30 +101,50 @@ function StepList({ steps, update, sport, depth = 0, selected, select }: {
     update([...steps, step]);
     select(step.key);
   }
-  return <div className={depth ? 'step-children stack' : 'stack'}>
+  return <div className={depth ? 'step-list step-children stack' : 'step-list stack'}>
     {steps.map((s, index) => {
+      const number = `${prefix}${index + 1}`;
+      const open = selected === s.key || hasStep(s.steps, selected);
       const patch = (change: Partial<DraftStep>) => update(steps.map(step => step.key === s.key ? { ...step, ...change } : step));
       const move = (offset: number) => {
         const next = [...steps];
         [next[index], next[index + offset]] = [next[index + offset], next[index]];
         update(next);
       };
-      return <motion.div key={s.key} layout={reduced ? false : 'position'} className={`step-box step-${s.kind}`}>
-        <div className="split step-head">
-          <Button className="step-toggle" aria-expanded={selected === s.key || hasStep(s.steps, selected)}
-            onClick={() => select(selected === s.key ? -1 : s.key)}>
-            <strong>{index + 1}. {s.name || kinds[s.kind]}</strong>
-            <span className="muted">{s.kind === 'repeat' ? durationText(s.repeat) : `${durationText(s.duration)} · ${targetText(s.target)}`}</span>
+      const children = s.steps ?? [];
+      const summary = s.kind === 'repeat'
+        ? `${repeatLabel(s, sport)} · ${stepCount(children)} ${plural(stepCount(children), 'этап', 'этапа', 'этапов')}`
+        : `${durationText(s.duration)} · ${targetText(s.target)}`;
+      return <motion.div key={s.key} layout={reduced ? false : 'position'} className={`step-box wk-kind-${s.kind} ${open ? 'is-open' : ''}`}>
+        <div className="step-head">
+          <Button className="step-toggle" aria-expanded={open} onClick={() => select(selected === s.key ? -1 : s.key)}>
+            <span className="step-number" aria-hidden="true">{number}</span>
+            <span className="step-toggle-copy">
+              <span className="step-title-row">
+                <span className="step-kind">{kinds[s.kind] ?? s.kind}</span>
+                <strong className="step-title">{s.name || kinds[s.kind]}</strong>
+              </span>
+              <span className="step-summary">{summary}</span>
+            </span>
+            <ChevronDown className="step-chevron" size={18} aria-hidden="true" />
           </Button>
-          <div className="actions">
-            <Button className="icon-button" disabled={index === 0} aria-label="Переместить шаг вверх" onClick={() => move(-1)}>↑</Button>
-            <Button className="icon-button" disabled={index === steps.length - 1} aria-label="Переместить шаг вниз" onClick={() => move(1)}>↓</Button>
-            <Button onClick={() => { const copy = draftStep(serializeStep(s)); update([...steps.slice(0, index + 1), copy, ...steps.slice(index + 1)]); select(copy.key); }}>Копия</Button>
-            <Button className="icon-button" tone="danger" aria-label="Удалить шаг" onClick={() => update(steps.filter(step => step.key !== s.key))}>×</Button>
+          <div className="actions step-actions">
+            <Button className="icon-button step-action" disabled={index === 0} aria-label="Переместить шаг вверх" title="Переместить вверх" onClick={() => move(-1)}>
+              <ArrowUp size={16} aria-hidden="true" />
+            </Button>
+            <Button className="icon-button step-action" disabled={index === steps.length - 1} aria-label="Переместить шаг вниз" title="Переместить вниз" onClick={() => move(1)}>
+              <ArrowDown size={16} aria-hidden="true" />
+            </Button>
+            <Button className="step-copy" onClick={() => { const copy = draftStep(serializeStep(s)); update([...steps.slice(0, index + 1), copy, ...steps.slice(index + 1)]); select(copy.key); }}>
+              <Copy size={15} aria-hidden="true" /><span>Копия</span>
+            </Button>
+            <Button className="icon-button step-action step-delete" tone="danger" aria-label="Удалить шаг" title="Удалить шаг" onClick={() => update(steps.filter(step => step.key !== s.key))}>
+              <Trash2 size={16} aria-hidden="true" />
+            </Button>
           </div>
         </div>
-        {(selected === s.key || hasStep(s.steps, selected)) && <div className="step-body stack">
-          <div className="form-grid">
+        {open && <div className="step-body stack">
+          <div className="form-grid step-fields">
             <Select label="Тип этапа" value={s.kind} choices={options(kinds, Object.keys(kinds).filter(key => depth < 4 || key !== 'repeat'), s.kind)}
               change={kind => {
                 if (kind === s.kind) return;
@@ -124,11 +166,17 @@ function StepList({ steps, update, sport, depth = 0, selected, select }: {
           </div>
           <Field label="Инструкция на шаге"><textarea rows={2} value={s.notes ?? ''} maxLength={500}
             onChange={e => patch({ notes: e.target.value })} /></Field>
-          {s.kind === 'repeat' && <StepList steps={s.steps ?? []} update={steps => patch({ steps })} sport={sport} depth={depth + 1} {...{ selected, select }} />}
+          {s.kind === 'repeat' && <div className="step-repeat">
+            <div className="step-repeat-head">
+              <Repeat size={14} aria-hidden="true" /><span>Вложенные этапы</span>
+              <span className="step-repeat-count">{stepCount(children)} {plural(stepCount(children), 'этап', 'этапа', 'этапов')}</span>
+            </div>
+            <StepList steps={children} update={steps => patch({ steps })} sport={sport} depth={depth + 1} {...{ selected, select }} prefix={`${number}.`} />
+          </div>}
         </div>}
       </motion.div>;
     })}
-    <div className="chips">
+    <div className="chips step-add">
       {Object.entries(kinds).filter(([kind]) => depth < 4 || kind !== 'repeat').map(([kind, label]) =>
         <Button key={kind} onClick={() => add(kind)}>+ {label}</Button>)}
     </div>
@@ -138,36 +186,98 @@ function hasStep(steps: DraftStep[] | undefined, key: number | undefined): boole
   return !!steps?.some(s => s.key === key || hasStep(s.steps, key));
 }
 
+const stepKeyOf = (step: Step, path: string) => 'key' in step ? String(step.key) : path;
+function findStep(steps: Step[], target: string, prefix = ''): Step | undefined {
+  for (let index = 0; index < steps.length; index++) {
+    const step = steps[index];
+    const path = `${prefix}${index}`;
+    if (stepKeyOf(step, path) === target) return step;
+    const child = findStep(step.steps ?? [], target, `${path}-`);
+    if (child) return child;
+  }
+  return undefined;
+}
+
 export function WorkoutPreview({ workout, selectedKey, onSelect }: {
   workout: Workout; selectedKey?: number; onSelect?: (key: number) => void;
 }) {
   const [selected, setSelected] = useState('');
-  const keyOf = (step: Step, path: string) => 'key' in step ? String(step.key) : path;
-  const activeKey = (onSelect ? selectedKey?.toString() : selected) || (workout.steps[0] && keyOf(workout.steps[0], '0'));
-  let active: Step | undefined;
-  function segments(steps: Step[], prefix = '') {
+  const first = workout.steps[0];
+  const activeKey = (onSelect ? (selectedKey == null ? '' : String(selectedKey)) : selected) || (first ? stepKeyOf(first, '0') : '');
+  const active = findStep(workout.steps, activeKey);
+  const total = stepCount(workout.steps);
+  function choose(key: string) {
+    if (onSelect) onSelect(Number(key));
+    else setSelected(key);
+  }
+  function renderSteps(steps: Step[], prefix = '', numberPrefix = ''): ReactNode[] {
     return steps.map((step, index) => {
       const path = `${prefix}${index}`;
-      const key = keyOf(step, path);
-      if (activeKey === key) active = step;
-      return <div className={`segment segment-${step.kind}`} key={key}>
-        <Button aria-pressed={activeKey === key} onClick={() => onSelect ? onSelect(Number(key)) : setSelected(key)}>
-          {step.name || kinds[step.kind]} <small>{durationText(step.kind === 'repeat' ? step.repeat : step.duration)}</small>
-        </Button>
-        {!!step.steps?.length && <div className="segments nested">{segments(step.steps, `${path}-`)}</div>}
-      </div>;
+      const number = `${numberPrefix}${index + 1}`;
+      const key = stepKeyOf(step, path);
+      const pressed = activeKey === key;
+      const title = step.name || kinds[step.kind] || step.kind;
+      if (step.kind === 'repeat') {
+        const children = step.steps ?? [];
+        const childCount = stepCount(children);
+        return <div className={`map-group wk-kind-repeat ${pressed ? 'is-active' : ''}`} key={key}>
+          <button type="button" className={`map-card map-repeat-card ${pressed ? 'is-active' : ''}`} aria-pressed={pressed} onClick={() => choose(key)}>
+            <span className="map-card-top">
+              <span className="map-number">{number}</span>
+              <span className="map-kind">{kinds.repeat ?? 'Блок повторений'}</span>
+            </span>
+            <span className="map-card-title">{title}</span>
+            <span className="map-card-meta">
+              <span className="map-meta map-meta-repeat"><Repeat size={13} aria-hidden="true" />{repeatLabel(step, workout.sport)}</span>
+              {childCount > 0 && <span className="map-meta">{childCount} {plural(childCount, 'этап', 'этапа', 'этапов')}</span>}
+            </span>
+          </button>
+          {children.length > 0 && <div className="map-children" role="group" aria-label={`Вложенные этапы блока ${number}`}>
+            {renderSteps(children, `${path}-`, `${number}.`)}
+          </div>}
+        </div>;
+      }
+      return <button type="button" key={key} className={`map-card wk-kind-${step.kind} ${pressed ? 'is-active' : ''}`} aria-pressed={pressed} onClick={() => choose(key)}>
+        <span className="map-card-top">
+          <span className="map-number">{number}</span>
+          <span className="map-kind">{kinds[step.kind] ?? step.kind}</span>
+        </span>
+        <span className="map-card-title">{title}</span>
+        <span className="map-card-meta">
+          <span className="map-meta"><Clock size={13} aria-hidden="true" />{durationText(step.duration)}</span>
+          <span className="map-meta"><TargetIcon size={13} aria-hidden="true" />{targetText(step.target)}</span>
+        </span>
+      </button>;
     });
   }
-  const course = segments(workout.steps);
-  if (!course.length) return null;
-  return <div className="workout-preview stack"><div className="segments" role="group" aria-label="Схема этапов тренировки">
-    <span className="course-marker"><Play size={13} aria-hidden />Старт</span>
-    {course}
-    <span className="course-marker"><Flag size={14} aria-hidden />Финиш</span>
-  </div>
-    {active && <div className="preview-readout"><strong>{active.name || kinds[active.kind]}</strong>
-      <p className="muted">{active.kind === 'repeat' ? `Повторение · ${durationText(active.repeat)}` : `${durationText(active.duration)} · ${targetText(active.target)}`}</p>
-      {active.notes && <p>{active.notes}</p>}</div>}
+  if (!workout.steps.length) return null;
+  return <div className="workout-preview stack">
+    <div className="workout-map" data-testid="workout-map">
+      <div className="workout-map-head">
+        <div className="workout-map-title">
+          <span className="workout-map-icon" aria-hidden="true"><Route size={18} /></span>
+          <div>
+            <h3 className="workout-map-heading">Карта тренировки</h3>
+            <p className="workout-map-hint">{onSelect ? 'Нажмите на этап — шаг откроется в редакторе' : 'Нажмите на этап, чтобы увидеть подробности'}</p>
+          </div>
+        </div>
+        <span className="workout-map-count"><strong>{total}</strong> {plural(total, 'этап', 'этапа', 'этапов')}</span>
+      </div>
+      <div className="workout-map-list" role="group" aria-label="Схема этапов тренировки">
+        {renderSteps(workout.steps)}
+      </div>
+    </div>
+    {active && <div className="preview-readout" aria-live="polite">
+      <div className="preview-readout-head">
+        <span className={`preview-kind wk-kind-${active.kind}`}>{kinds[active.kind] ?? active.kind}</span>
+        <strong>{active.name || kinds[active.kind] || active.kind}</strong>
+      </div>
+      <p className="preview-readout-meta">
+        <span>{active.kind === 'repeat' ? repeatLabel(active, workout.sport) : `${durationText(active.duration)} · ${targetText(active.target)}`}</span>
+        {stepExtras(active).map(extra => <span className="preview-readout-extra" key={extra}>{extra}</span>)}
+      </p>
+      {active.notes && <p className="preview-readout-notes">{active.notes}</p>}
+    </div>}
   </div>;
 }
 
@@ -199,7 +309,7 @@ export function PlanEditor({ initial, today, timezone, save, coaching = false }:
       <Button onClick={() => { setSteps(template(true).map(draftStep)); if (!plan.title) patch({ title: 'Интервалы 200 / 400' }); }}>200 м легко / 400 м быстро</Button>
       <Button onClick={() => setSteps(template(false).map(draftStep))}>Ровный бег в зоне 2</Button>
     </div>}
-    <div className="split"><h3>Этапы тренировки</h3><span className="pill">{stepCount(workout.steps)} / 100{seconds == null ? '' : ` · ${fmt(seconds / 60)} мин`}</span></div>
+    <div className="split workout-section-head"><h3>Этапы тренировки</h3><span className="pill">{stepCount(workout.steps)} / 100{seconds == null ? '' : ` · ${fmt(seconds / 60)} мин`}</span></div>
     <WorkoutPreview workout={{ ...workout, steps }} selectedKey={selected} onSelect={setSelected} />
     <StepList steps={steps} update={setSteps} {...{ sport, selected }} select={setSelected} />
     <Field label="Заметки к тренировке"><textarea value={plan.notes} rows={3} maxLength={2000} onChange={e => patch({ notes: e.target.value })} /></Field>
@@ -224,14 +334,19 @@ export function Forecast({ plan, today, timezone }: { plan: Plan; today: string;
     return () => { window.clearTimeout(timer); controller.abort(); };
   }, [body]);
   if (!body) return null;
-  if (result?.body !== body) return <p className="muted text-sm">Пересчитываем по вашей истории…</p>;
+  const title = <p className="forecast-title">Ориентир для предстоящей тренировки</p>;
+  if (result?.body !== body) return <div className="workout-forecast stack" aria-busy="true">
+    {title}<p className="muted text-sm">Пересчитываем по вашей истории…</p>
+  </div>;
   const estimate = result.estimate;
-  if (!estimate?.available) return <p className="muted text-sm">{result.error || estimate?.source}</p>;
+  if (!estimate?.available) return <div className="workout-forecast stack">
+    {title}<p className="muted text-sm">{result.error || estimate?.source}</p>
+  </div>;
   const time = new Intl.DateTimeFormat('ru-RU', { hour: '2-digit', minute: '2-digit', timeZone: timezone });
   const min = Math.max(1, Math.floor(estimate.min_seconds / 60));
   const max = Math.max(min, Math.ceil(estimate.max_seconds / 60));
-  return <div className="forecast stack">
-    <p className="muted text-sm">Ориентир для предстоящей тренировки</p>
+  return <div className="workout-forecast stack">
+    {title}
     <strong>{min === max ? min : `${min}–${max}`} мин</strong>
     <p>{estimate.finish_min && estimate.finish_max ? `Примерный финиш: ${time.format(new Date(estimate.finish_min))}–${time.format(new Date(estimate.finish_max))}`
       : 'Укажите время старта для расчёта финиша.'}</p>
