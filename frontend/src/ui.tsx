@@ -1,8 +1,8 @@
 import * as Dialog from '@radix-ui/react-dialog';
 import * as Collapsible from '@radix-ui/react-collapsible';
-import { AnimatePresence, motion, useReducedMotion } from 'motion/react';
-import { ChevronDown, ChevronRight, X } from 'lucide-react';
-import { useEffect, useRef, useState, type ComponentProps, type FormEvent, type ReactNode } from 'react';
+import { AnimatePresence, animate, motion, useMotionValue, useReducedMotion } from 'motion/react';
+import { ChevronDown, ChevronRight } from 'lucide-react';
+import { useEffect, useRef, useState, type ComponentProps, type FormEvent, type PointerEvent as ReactPointerEvent, type ReactNode } from 'react';
 import { telegram, type Resource } from './api';
 
 export function editable(element: Element | null): element is HTMLElement {
@@ -97,27 +97,125 @@ export function Fold({ title, children }: { title: string; children: ReactNode }
   </Collapsible.Root>;
 }
 
-export function Modal({ title, description, children, close, wide = false }: { title: string; description?: string; children: ReactNode; close: () => void; wide?: boolean }) {
+const SHEET_CLOSE_DISTANCE = 90;
+const SHEET_CLOSE_VELOCITY = 0.45;
+const SHEET_NO_DRAG = 'button, a, input, textarea, select, label, summary, [contenteditable="true"], [role="button"], [role="link"], [role="slider"], [data-sheet-no-drag]';
+
+type SheetDrag = { pointerId: number; startY: number; samples: { y: number; time: number }[] };
+
+export function Modal({ title, description, children, close, wide = false, fab }: { title: string; description?: string; children: ReactNode; close: () => void; wide?: boolean; fab?: ReactNode }) {
   const reduced = useReducedMotion();
   const returnTo = useRef(document.activeElement);
   const heading = useRef<HTMLHeadingElement>(null);
+  const drag = useRef<SheetDrag | null>(null);
+  const closingRef = useRef(false);
   const [open, setOpen] = useState(true);
-  return <Dialog.Root open={open} onOpenChange={value => { if (!value) setOpen(false); }}>
+  const [mobile] = useState(() => typeof window !== 'undefined' && window.matchMedia('(max-width: 760px)').matches);
+  const [dragging, setDragging] = useState(false);
+  const [armed, setArmed] = useState(false);
+  const [closing, setClosing] = useState(false);
+  const y = useMotionValue(reduced ? 0 : mobile ? 72 : 16);
+
+  useEffect(() => {
+    if (reduced) { y.set(0); return; }
+    const controls = animate(y, 0, { type: 'spring', stiffness: 300, damping: 30, mass: .9 });
+    return () => controls.stop();
+  }, [reduced, y]);
+
+  function beginClose() {
+    if (closingRef.current) return;
+    closingRef.current = true;
+    drag.current = null;
+    setClosing(true);
+    setDragging(false);
+    setArmed(false);
+    setOpen(false);
+    const offscreen = Math.max(window.innerHeight, 480) + 32;
+    if (reduced) y.set(offscreen);
+    else animate(y, offscreen, { duration: .3, ease: [0.22, 1, 0.36, 1] });
+  }
+
+  function startDrag(event: ReactPointerEvent<HTMLDivElement>) {
+    if (closingRef.current || drag.current || !event.isPrimary) return;
+    if (event.pointerType === 'mouse' && event.button !== 0) return;
+    const target = event.target;
+    if (target instanceof Element && target.closest(SHEET_NO_DRAG)) return;
+    event.currentTarget.setPointerCapture(event.pointerId);
+    drag.current = { pointerId: event.pointerId, startY: event.clientY, samples: [{ y: event.clientY, time: event.timeStamp || performance.now() }] };
+    setDragging(true);
+    setArmed(false);
+    event.preventDefault();
+  }
+
+  function moveDrag(event: ReactPointerEvent<HTMLDivElement>) {
+    const state = drag.current;
+    if (!state || state.pointerId !== event.pointerId) return;
+    state.samples.push({ y: event.clientY, time: event.timeStamp || performance.now() });
+    if (state.samples.length > 12) state.samples.shift();
+    const dy = event.clientY - state.startY;
+    const offset = dy > 0 ? dy : Math.max(dy * .2, -28);
+    y.set(offset);
+    const nextArmed = offset >= SHEET_CLOSE_DISTANCE;
+    if (nextArmed !== armed) setArmed(nextArmed);
+    event.preventDefault();
+  }
+
+  function finishDrag(event: ReactPointerEvent<HTMLDivElement>, cancelled: boolean) {
+    const state = drag.current;
+    if (!state || state.pointerId !== event.pointerId) return;
+    drag.current = null;
+    setDragging(false);
+    setArmed(false);
+    if (event.currentTarget.hasPointerCapture?.(event.pointerId)) {
+      try { event.currentTarget.releasePointerCapture(event.pointerId); } catch { /* the capture is already gone */ }
+    }
+    const time = event.timeStamp || performance.now();
+    state.samples.push({ y: event.clientY, time });
+    const recent = state.samples.filter(sample => time - sample.time <= 140);
+    let downwardVelocity = 0;
+    if (recent.length > 1) {
+      const first = recent[0];
+      const elapsed = time - first.time;
+      if (elapsed > 0) downwardVelocity = (event.clientY - first.y) / elapsed;
+    } else if (state.samples.length > 1) {
+      // Very sparse pointer events (busy main thread): fall back to the gesture average.
+      const first = state.samples[0];
+      const elapsed = time - first.time;
+      if (elapsed > 0) downwardVelocity = (event.clientY - first.y) / elapsed;
+    }
+    const offset = y.get();
+    const shouldClose = !cancelled && (offset >= SHEET_CLOSE_DISTANCE || (offset > 0 && downwardVelocity > SHEET_CLOSE_VELOCITY));
+    if (shouldClose) { beginClose(); return; }
+    if (reduced) y.set(0);
+    else animate(y, 0, { type: 'spring', stiffness: 460, damping: 36, mass: .9 });
+  }
+
+  return <Dialog.Root open={open} onOpenChange={value => { if (!value) beginClose(); }}>
     <AnimatePresence onExitComplete={close}>
       {open && <Dialog.Portal forceMount key="modal">
         <div className="dialog-layer">
-        <Dialog.Overlay asChild forceMount><motion.div className="overlay" initial={{ opacity: 0 }} animate={{ opacity: 1 }} exit={{ opacity: 0 }} transition={{ duration: reduced ? 0 : .18 }} /></Dialog.Overlay>
+        <Dialog.Overlay asChild forceMount><motion.div className="overlay" initial={{ opacity: 0 }} animate={{ opacity: 1 }} exit={{ opacity: 0 }} transition={{ duration: reduced ? 0 : .3, ease: [0.22, 1, 0.36, 1] }} /></Dialog.Overlay>
         <Dialog.Content asChild forceMount
           onOpenAutoFocus={event => { event.preventDefault(); heading.current?.focus(); }}
           onCloseAutoFocus={event => { event.preventDefault(); if (returnTo.current instanceof HTMLElement) returnTo.current.focus({ preventScroll: true }); }}>
-          <motion.div className={`dialog ${wide ? 'dialog-wide' : ''}`} initial={{ opacity: 0, scale: reduced ? 1 : .98 }}
-            animate={{ opacity: 1, scale: 1 }} exit={{ opacity: 0, scale: reduced ? 1 : .98 }} transition={{ duration: reduced ? 0 : .18 }}>
-            <header className="dialog-heading"><div><Dialog.Title tabIndex={-1} ref={heading}>{title}</Dialog.Title>
-              <Dialog.Description className={description ? 'muted' : 'sr-only'}>{description || title}</Dialog.Description></div>
-              <Dialog.Close asChild><Button className="icon-button" aria-label="Закрыть"><X size={20} aria-hidden /></Button></Dialog.Close>
-            </header>
+          <motion.div className={`dialog ${wide ? 'dialog-wide' : ''} ${fab ? 'has-fab' : ''} ${dragging ? 'sheet-dragging' : ''} ${armed ? 'sheet-armed' : ''} ${closing ? 'sheet-closing' : ''}`}
+            style={{ y }} initial={{ opacity: 0, scale: reduced ? 1 : .97 }} animate={{ opacity: 1, scale: 1 }}
+            exit={{ opacity: 0, transition: { duration: reduced ? 0 : .3, ease: [0.22, 1, 0.36, 1] } }}
+            transition={{ duration: reduced ? 0 : .3, ease: [0.22, 1, 0.36, 1] }}>
+            <div className="sheet-top" onPointerDown={startDrag} onPointerMove={moveDrag}
+              onPointerUp={event => finishDrag(event, false)} onPointerCancel={event => finishDrag(event, true)}
+              onLostPointerCapture={event => finishDrag(event, true)}>
+              <div className="sheet-chrome">
+                <span className="sheet-grabber" aria-hidden="true" />
+                <span className="sheet-dismiss-hint">Потяните вниз, чтобы закрыть</span>
+              </div>
+              <header className="dialog-heading"><div><Dialog.Title tabIndex={-1} ref={heading}>{title}</Dialog.Title>
+                <Dialog.Description className={description ? 'muted' : 'sr-only'}>{description || title}</Dialog.Description></div>
+              </header>
+            </div>
             <div className="dialog-body stack">{children}</div>
             <KeyboardTools />
+            {fab && <div className="dialog-fab">{fab}</div>}
           </motion.div>
         </Dialog.Content>
         </div>

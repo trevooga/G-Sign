@@ -2,6 +2,17 @@ import { defineConfig } from 'vite';
 import react from '@vitejs/plugin-react';
 import tailwind from '@tailwindcss/vite';
 
+const apiTarget = process.env.G_SIGN_DEV_API ?? 'http://127.0.0.1:8088';
+const apiProxy = {
+  target: apiTarget,
+  changeOrigin: true,
+  configure(proxy: { on(event: 'proxyReq', handler: (request: { removeHeader(name: string): void }) => void): void }) {
+    // Dev-only: production serves the bundle from the Go origin, so Origin and
+    // Host match there. Vite runs on another port, so strip Origin for its proxy.
+    proxy.on('proxyReq', request => request.removeHeader('origin'));
+  },
+};
+
 export default defineConfig({
   plugins: [react(), tailwind()],
   build: {
@@ -17,5 +28,9 @@ export default defineConfig({
       },
     },
   },
-  server: { proxy: { '/api': 'http://127.0.0.1:8088', '/health': 'http://127.0.0.1:8088' } },
+  server: {
+    host: '127.0.0.1',
+    port: 5173,
+    proxy: { '/api': apiProxy, '/health': apiTarget },
+  },
 });
