@@ -43,7 +43,19 @@ jobs:
           npm run test:browser
       - name: Build and verify the Docker image
         run: |
-          docker build --no-cache -t g-sign:ci-smoke .
+          # All base images are public. Avoid stale Docker Hub credentials on the runner.
+          docker_config="$(mktemp -d)"
+          trap 'rm -rf "$docker_config"' EXIT
+          export DOCKER_CONFIG="$docker_config"
+          for attempt in 1 2 3; do
+            if docker build --no-cache -t g-sign:ci-smoke .; then
+              break
+            fi
+            if [ "$attempt" -eq 3 ]; then
+              exit 1
+            fi
+            sleep $((attempt * 5))
+          done
           python tests/docker_smoke.py g-sign:ci-smoke
   deploy:
     needs: checks

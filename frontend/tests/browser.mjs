@@ -947,7 +947,7 @@ try {
   }));
   let connection = { available: true, connected: false, pending: false, reason: '' };
   await account.route('**/api/dashboard?**', async route => {
-    const response = await route.fetch();
+    const response = await route.fetch({ timeout: 10000 });
     const json = await response.json();
     await route.fulfill({ response, json: { ...json, status: { ...json.status, demo: false }, watch_delivery: connection } });
   });
@@ -994,8 +994,19 @@ try {
   console.error(`\n✗ Browser test failed at stage: ${stageName}`);
   throw error;
 } finally {
-  await browser?.close();
-  demo.kill('SIGTERM');
-  await stopped;
-  await rm(run, { recursive: true, force: true });
+  try {
+    if (browser) {
+      try {
+        for (const context of browser.contexts()) {
+          await context.unrouteAll({ behavior: 'wait' });
+        }
+      } finally {
+        await browser.close();
+      }
+    }
+  } finally {
+    demo.kill('SIGTERM');
+    await stopped;
+    await rm(run, { recursive: true, force: true });
+  }
 }
