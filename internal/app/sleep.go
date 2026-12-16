@@ -18,7 +18,7 @@ func (a *App) SleepStages(ctx context.Context, date string) (model.Detail, error
 	if a.Config.Demo {
 		d := a.demoDetail("sleep", date)
 		d.Title = "Фазы сна · демо"
-		s := model.Series{ID: "sleep_stage", Name: "Фаза сна", Step: true, ValueLabels: map[int]string{1: "Глубокий", 2: "Лёгкий", 3: "REM", 4: "Бодрств."}, Color: "#ad9bff"}
+		s := model.Series{ID: "sleep_stage", Name: "Фаза сна", Step: true, ValueLabels: map[int]string{1: "Глубокий", 2: "Лёгкий", 3: "REM", 4: "Бодрств."}, Color: "#6b4fd8"}
 		for i, t := range []float64{0, 1800, 4500, 6900, 8700, 12000, 15000, 17100, 19800, 22500, 25200, 27000, 28800} {
 			if i == 12 {
 				break

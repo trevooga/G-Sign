@@ -89,7 +89,7 @@ func SleepDetail(raw json.RawMessage, date string) (model.Detail, error) {
 		spans = append(spans, span{a, b, *row.Level + 1})
 	}
 	sort.SliceStable(spans, func(i, j int) bool { return spans[i].a.Before(spans[j].a) })
-	series := model.Series{ID: "sleep_stage", Name: "Фаза сна", Unit: "", Color: "#ad9bff", Step: true, ValueLabels: map[int]string{1: "Глубокий", 2: "Лёгкий", 3: "REM", 4: "Бодрств."}}
+	series := model.Series{ID: "sleep_stage", Name: "Фаза сна", Unit: "", Color: "#6b4fd8", Step: true, ValueLabels: map[int]string{1: "Глубокий", 2: "Лёгкий", 3: "REM", 4: "Бодрств."}}
 	previous := start
 	for _, s := range spans {
 		if s.a.Before(previous) {

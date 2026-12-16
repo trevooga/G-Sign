@@ -156,9 +156,9 @@ func (c *Client) SleepDetail(ctx context.Context, key, date string, loc *time.Lo
 		}
 		d.Start = start.Unix()
 		d.Duration = end.Sub(start).Seconds()
-		heart := model.Series{ID: "heart_rate", Name: "ЧСС", Unit: "уд/мин", Color: "#ff958d"}
-		battery := model.Series{ID: "body_battery", Name: "Body Battery", Unit: "/100", Color: "#d5fa66"}
-		oxygen := model.Series{ID: "spo2", Name: "SpO₂", Unit: "%", Color: "#83d9db"}
+		heart := model.Series{ID: "heart_rate", Name: "ЧСС", Unit: "уд/мин", Color: "#d33f3f"}
+		battery := model.Series{ID: "body_battery", Name: "Body Battery", Unit: "/100", Color: "#4c8f0b"}
+		oxygen := model.Series{ID: "spo2", Name: "SpO₂", Unit: "%", Color: "#0d7f88"}
 		from := time.Date(start.In(loc).Year(), start.In(loc).Month(), start.In(loc).Day(), 0, 0, 0, 0, loc)
 		to := time.Date(end.In(loc).Year(), end.In(loc).Month(), end.In(loc).Day(), 0, 0, 0, 0, loc)
 		for day := from; !day.After(to); day = day.AddDate(0, 0, 1) {
@@ -246,7 +246,7 @@ func (c *Client) DayDetail(ctx context.Context, key, date string, loc *time.Loca
 		if e := c.get(ctx, "/wellness-service/wellness/dailyHeartRate?date="+url.QueryEscape(date), &hr); e != nil {
 			return e
 		}
-		s := model.Series{ID: "heart_rate", Name: "ЧСС", Unit: "уд/мин", Color: "#ff958d"}
+		s := model.Series{ID: "heart_rate", Name: "ЧСС", Unit: "уд/мин", Color: "#d33f3f"}
 		appendRows(&s, hr.Values, 0, 1, start, end, 1, 255)
 		sort.Slice(s.Points, func(i, j int) bool { return s.Points[i].X < s.Points[j].X })
 		if len(s.Points) > 0 {

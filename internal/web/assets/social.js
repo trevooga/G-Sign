@@ -254,7 +254,7 @@
     date = (raw) => new Date(raw + "T12:00:00Z"),
     shift = (d, n) => new Date(d.getTime() + n * 86400000);
   function calendar(root, o) {
-    const box = E("article", "card section-gap"),
+    const box = E("article", "card section-gap calendar-card"),
       head = E("div", "section-title"),
       tabs = E("div", "period"),
       body = E("div"),

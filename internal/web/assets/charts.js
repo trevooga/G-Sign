@@ -350,18 +350,35 @@
       ctx.setTransform(dpr, 0, 0, dpr, 0, 0);
       ctx.clearRect(0, 0, w, h);
       const categorical = series.some((s) => s.value_labels);
+      ctx.font = '10px -apple-system, BlinkMacSystemFont, "Segoe UI", sans-serif';
+      let labelRoom = 0;
+      if (!categorical) {
+        const first = series.find((s) => selected.has(s.id)),
+          limits = first ? extent(first.points, range[0], range[1]) : null;
+        if (limits) {
+          for (let tick = 0; tick <= 4; tick++) {
+            const value = limits[1] - ((limits[1] - limits[0]) * tick) / 4;
+            labelRoom = Math.max(
+              labelRoom,
+              ctx.measureText?.(number(value))?.width || 0,
+            );
+          }
+        }
+      }
+      const leftPad = categorical
+        ? 92
+        : Math.max(48, Math.ceil(labelRoom) + 14);
       rect = {
-        left: categorical ? 92 : 48,
+        left: leftPad,
         top: 18,
-        width: Math.max(100, w - (categorical ? 122 : 98)),
+        width: Math.max(100, w - leftPad - (categorical ? 30 : 50)),
         height: 226,
       };
       const { left, top, width, height } = rect,
         x = (t) => left + ((t - range[0]) / (range[1] - range[0])) * width;
-      ctx.font = "10px system-ui";
       ctx.lineWidth = 1;
-      ctx.strokeStyle = "#354047";
-      ctx.fillStyle = "#a3b0b4";
+      ctx.strokeStyle = "#e4e4e9";
+      ctx.fillStyle = "#5c5c63";
       for (let i = 0; i < 5; i++) {
         const y = top + (height * i) / 4;
         ctx.beginPath();
@@ -388,7 +405,7 @@
           top + height - ((v - limits[0]) / (limits[1] - limits[0])) * height;
         ctx.strokeStyle =
           s.color ||
-          ["#ff958d", "#d5fa66", "#c3b4ff", "#83d9db", "#ffca80", "#87afff"][
+          ["#d33f3f", "#4c8f0b", "#6b4fd8", "#0d7f88", "#b85c00", "#2f5fd0"][
             axis % 6
           ];
         ctx.lineWidth = 1.6;
@@ -425,7 +442,7 @@
         axis++;
       }
       if (hover != null && hover >= range[0] && hover <= range[1]) {
-        ctx.strokeStyle = "#c9d1c5";
+        ctx.strokeStyle = "#1d1d1f";
         ctx.setLineDash([3, 3]);
         ctx.beginPath();
         ctx.moveTo(x(hover), top);
@@ -481,7 +498,7 @@
         axis++;
       }
       ctx.textAlign = "center";
-      ctx.fillStyle = "#a3b0b4";
+      ctx.fillStyle = "#5c5c63";
       ctx.fillText(
         detail.kind === "activity"
           ? "Время с начала записи · ЧЧ:ММ:СС"

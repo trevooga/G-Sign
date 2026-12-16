@@ -128,7 +128,7 @@ func (a *App) demoDetail(kind, id string) model.Detail {
 	length := 7200.0
 	start := time.Now().Add(-2 * time.Hour).Truncate(time.Hour)
 	title := "Пробежка · пример FIT"
-	names := []model.Series{{ID: "heart_rate", Name: "ЧСС", Unit: "уд/мин", Color: "#ff958d"}, {ID: "speed", Name: "Скорость", Unit: "км/ч", Color: "#d5fa66"}, {ID: "altitude", Name: "Высота", Unit: "м", Color: "#c3b4ff"}}
+	names := []model.Series{{ID: "heart_rate", Name: "ЧСС", Unit: "уд/мин", Color: "#d33f3f"}, {ID: "speed", Name: "Скорость", Unit: "км/ч", Color: "#4c8f0b"}, {ID: "altitude", Name: "Высота", Unit: "м", Color: "#6b4fd8"}}
 	if kind == "activity" {
 		if activity, e := a.Store.Activity(id); e == nil {
 			if activity.Seconds > 0 {
@@ -151,7 +151,7 @@ func (a *App) demoDetail(kind, id string) model.Detail {
 		date, _ := time.ParseInLocation(time.DateOnly, id, mustLocation("Europe/Moscow"))
 		start = date.Add(-time.Hour)
 		title = "Ночь · " + id
-		names = []model.Series{{ID: "heart_rate", Name: "ЧСС", Unit: "уд/мин", Color: "#ff958d"}, {ID: "body_battery", Name: "Body Battery", Unit: "/100", Color: "#d5fa66"}, {ID: "spo2", Name: "SpO₂", Unit: "%", Color: "#83d9db"}}
+		names = []model.Series{{ID: "heart_rate", Name: "ЧСС", Unit: "уд/мин", Color: "#d33f3f"}, {ID: "body_battery", Name: "Body Battery", Unit: "/100", Color: "#4c8f0b"}, {ID: "spo2", Name: "SpO₂", Unit: "%", Color: "#0d7f88"}}
 	}
 	for t := 0.0; t <= length; t += 10 {
 		for i := range names {

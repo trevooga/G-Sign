@@ -235,7 +235,7 @@ function overview(root) {
             id: "steps",
             name: "Шаги",
             unit: "шагов",
-            color: "#6ee785",
+            color: "#4c8f0b",
             points: p.days
               .filter((d) => d.steps != null)
               .map((d) => ({
@@ -285,9 +285,9 @@ function overview(root) {
     }
   });
   for (const [index, key, title, unit, color] of [
-    [3, "body_battery", "Body Battery", "/100", "#d5fa66"],
-    [4, "calories", "Калории", "ккал", "#ffca80"],
-    [5, "resting_hr", "ЧСС в покое", "уд/мин", "#ff958d"],
+    [3, "body_battery", "Body Battery", "/100", "#4c8f0b"],
+    [4, "calories", "Калории", "ккал", "#b85c00"],
+    [5, "resting_hr", "ЧСС в покое", "уд/мин", "#d33f3f"],
   ]) {
     const c = grid.children[index],
       open = () =>
@@ -331,8 +331,11 @@ function overview(root) {
     });
   }
   root.append(grid);
-  const upcoming = card("Предстоящие тренировки");
-  upcoming.classList.add("section-gap", "upcoming-highlight");
+  const columns = el("div", "overview-columns"),
+    mainColumn = el("div", "overview-main"),
+    calendarColumn = el("div", "overview-aside"),
+    upcoming = card("Предстоящие тренировки");
+  upcoming.classList.add("upcoming-highlight");
   const plans = data.upcoming_plans || [];
   if (!plans.length)
     upcoming.append(el("p", "empty", "Предстоящих тренировок пока нет"));
@@ -349,16 +352,11 @@ function overview(root) {
   });
   const open = button("Открыть календарь", () => switchTab("workouts"));
   upcoming.append(open);
-  root.append(upcoming);
-  GSignSocial.calendar(root, {
-    api,
-    today: data.today_date,
-    activity: openActivity,
-  });
+  mainColumn.append(upcoming);
 
   if (last) {
     const c = card("Последняя ночь", last.date);
-    c.classList.add("section-gap");
+    c.classList.add("last-night-card");
     c.append(
       row("Оценка сна", "", fmt(last.sleep_score) + " / 100"),
       row("Ночной HRV", "", fmt(last.hrv) + " мс"),
@@ -368,8 +366,15 @@ function overview(root) {
         switchTab("sleep");
       }),
     );
-    root.append(c);
+    mainColumn.append(c);
   }
+  GSignSocial.calendar(calendarColumn, {
+    api,
+    today: data.today_date,
+    activity: openActivity,
+  });
+  columns.append(mainColumn, calendarColumn);
+  root.append(columns);
 }
 function disposeCharts(node) {
   node.querySelectorAll(".interactive-chart").forEach((c) => c.dispose?.());
@@ -663,6 +668,7 @@ function openActivity(a, detailPath, readOnly = false) {
     for (let n = 1; n <= 10; n++) {
       const b = el("button", "effort-choice", String(n));
       b.type = "button";
+      b.setAttribute("aria-label", "Нагрузка " + n + " из 10");
       b.style.setProperty("--effort-hue", String(220 - (n - 1) * 220 / 9));
       b.addEventListener("click", () => selectEffort(n));
       choices.append(b);
@@ -1116,7 +1122,7 @@ function render() {
     oldScroll = scroller.scrollTop;
   disposeCharts(content);
   document.querySelectorAll(".fab-wrap").forEach((n) => n.remove());
-  const view = el("div", "page-view");
+  const view = el("div", "page-view page-" + tab);
   content.replaceChildren(view);
   ({ overview, sleep: sleepPage, workouts, coaching, profile, settings })[tab](
     view,

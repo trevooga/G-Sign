@@ -31,7 +31,7 @@ type listener struct {
 }
 
 func newListener() *listener {
-	return &listener{series: []model.Series{{ID: "heart_rate", Name: "ЧСС", Unit: "уд/мин", Color: "#ff958d"}, {ID: "speed", Name: "Скорость", Unit: "км/ч", Color: "#d5fa66"}, {ID: "altitude", Name: "Высота", Unit: "м", Color: "#c3b4ff"}, {ID: "cadence", Name: "Каденс", Unit: "циклов/мин", Color: "#83d9db"}, {ID: "power", Name: "Мощность", Unit: "Вт", Color: "#ffca80"}, {ID: "distance", Name: "Дистанция", Unit: "км", Color: "#87afff"}}}
+	return &listener{series: []model.Series{{ID: "heart_rate", Name: "ЧСС", Unit: "уд/мин", Color: "#d33f3f"}, {ID: "speed", Name: "Скорость", Unit: "км/ч", Color: "#4c8f0b"}, {ID: "altitude", Name: "Высота", Unit: "м", Color: "#6b4fd8"}, {ID: "cadence", Name: "Каденс", Unit: "циклов/мин", Color: "#0d7f88"}, {ID: "power", Name: "Мощность", Unit: "Вт", Color: "#b85c00"}, {ID: "distance", Name: "Дистанция", Unit: "км", Color: "#2f5fd0"}}}
 }
 func (l *listener) OnMesg(m proto.Message) {
 	if m.Num == mesgnum.Session {
