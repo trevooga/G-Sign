@@ -214,7 +214,7 @@
   padding: calc(12px + var(--safe-top)) calc(14px + var(--safe-right)) calc(12px + var(--safe-bottom)) calc(14px + var(--safe-left));
   overflow: auto;
   color: var(--ink);
-  transform-origin: top left;
+  transform-origin: center;
 }
 .chart-screen header { display: flex; justify-content: space-between; align-items: center; gap: 8px; }
 .chart-screen .chart-section { flex: 1; display: flex; flex-direction: column; min-height: 220px; }

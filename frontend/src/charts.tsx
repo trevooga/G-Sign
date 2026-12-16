@@ -126,7 +126,7 @@ function ChartView({ children, title, expanded, setExpanded }: {
   const frame = useRef<HTMLDivElement>(null);
   const screen = useRef<HTMLDivElement>(null);
   const veil = useRef<HTMLDivElement>(null);
-  const origin = useRef({ height: 0, offset: 0, plotHeight: 0 });
+  const height = useRef(0);
   const closing = useRef(false);
   const reduced = useReducedMotion();
 
@@ -137,20 +137,19 @@ function ChartView({ children, title, expanded, setExpanded }: {
       if (!open) setExpanded(false);
       return;
     }
-    // Measure the placeholder again on close, including after a device rotation.
+    // The two layouts have different aspect ratios. Keep the canvas and controls
+    // proportional and move slightly toward the source card as the panel fades.
     const rect = frame.current.getBoundingClientRect();
-    const target = panel.querySelector<HTMLElement>('.chart-plot, .bar-chart');
-    const start = origin.current;
-    const sx = rect.width / (target?.offsetWidth || panel.offsetWidth);
-    const left = rect.left - (target?.offsetLeft ?? 0) * sx;
-    const sy = target && start.plotHeight ? start.plotHeight / target.offsetHeight : rect.height / panel.offsetHeight;
-    const top = rect.top + start.offset - (target?.offsetTop ?? 0) * sy;
-    const compact = `translate3d(${left}px, ${top}px, 0) scale(${sx}, ${sy})`;
-    const timing: KeyframeAnimationOptions = { fill: open ? 'none' : 'forwards', duration: open ? 420 : 330, easing: 'cubic-bezier(.22,.75,.22,1)' };
+    const shift = clamp((rect.top + rect.height / 2 - panel.offsetHeight / 2) * .12, -32, 32);
+    const compact = `translateY(${shift}px) scale(.96)`;
+    const timing: KeyframeAnimationOptions = {
+      fill: open ? 'none' : 'forwards', duration: open ? 320 : 240,
+      easing: open ? 'cubic-bezier(.22,.75,.22,1)' : 'cubic-bezier(.4,0,.3,1)',
+    };
     const current = getComputedStyle(panel);
     const animation = panel.animate([
-      { transform: open ? compact : current.transform, opacity: open ? .85 : current.opacity },
-      { transform: open ? 'none' : compact, opacity: open ? 1 : .85 },
+      { transform: open ? compact : current.transform, opacity: open ? 0 : current.opacity },
+      { transform: open ? 'none' : compact, opacity: open ? 1 : 0 },
     ], timing);
     backdrop.animate([{ opacity: open ? 0 : getComputedStyle(backdrop).opacity }, { opacity: open ? 1 : 0 }], timing);
     if (!open) animation.onfinish = () => setExpanded(false);
@@ -158,9 +157,7 @@ function ChartView({ children, title, expanded, setExpanded }: {
 
   function change(open: boolean) {
     if (open) {
-      const container = frame.current!;
-      const plot = container.querySelector<HTMLElement>('.chart-plot, .bar-chart');
-      origin.current = { height: container.offsetHeight, offset: plot?.offsetTop ?? 0, plotHeight: plot?.offsetHeight ?? 0 };
+      height.current = frame.current?.offsetHeight ?? 0;
       closing.current = false;
       setExpanded(true);
     } else if (!closing.current) {
@@ -170,7 +167,7 @@ function ChartView({ children, title, expanded, setExpanded }: {
   }
 
   return <Dialog.Root open={expanded} onOpenChange={change}>
-    <div className="chart-frame" ref={frame} style={expanded ? { height: origin.current.height } : undefined}>
+    <div className="chart-frame" ref={frame} style={expanded ? { height: height.current } : undefined}>
       {!expanded && children}
       <Dialog.Trigger className="chart-expand" aria-label="Развернуть график">
         <Maximize2 size={17} aria-hidden />
