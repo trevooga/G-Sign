@@ -83,9 +83,58 @@ export function Row({ title, detail, end, onClick, className = '' }: { title: Re
   return onClick ? <button type="button" className={`row row-button ${className}`} onClick={onClick}>{content}<ChevronRight size={17} aria-hidden /></button>
     : <div className={`row ${className}`}>{content}</div>;
 }
+/** Counts a number up to its real value, skipping the animation for reduced-motion users. */
+export function useCountUp(target: number | null | undefined, duration = 700, delay = 0) {
+  const reduced = useReducedMotion();
+  const [display, setDisplay] = useState<number | null>(() => (target == null ? null : 0));
+  const current = useRef(0);
+  useEffect(() => {
+    if (target == null) {
+      current.current = 0;
+      setDisplay(null);
+      return;
+    }
+    if (reduced) {
+      current.current = target;
+      setDisplay(target);
+      return;
+    }
+    const from = current.current;
+    const start = performance.now() + delay;
+    let frame = 0;
+    const step = (now: number) => {
+      const progress = Math.min(1, Math.max(0, (now - start) / duration));
+      const eased = 1 - Math.pow(1 - progress, 3);
+      const next = from + (target - from) * eased;
+      current.current = next;
+      setDisplay(next);
+      if (progress < 1) frame = requestAnimationFrame(step);
+      else {
+        current.current = target;
+        setDisplay(target);
+      }
+    };
+    frame = requestAnimationFrame(step);
+    return () => cancelAnimationFrame(frame);
+  }, [target, reduced, duration, delay]);
+  return display;
+}
+
+function MetricNumber({ value }: { value: ReactNode }) {
+  const text = typeof value === 'string' || typeof value === 'number' ? String(value) : '';
+  const duration = text.match(/^(\d+) ч (\d+) мин$/);
+  const numeric = text.replace(/\s/g, '').replace(',', '.');
+  const target = duration ? +duration[1] * 60 + +duration[2] : /^\d+(?:\.\d+)?$/.test(numeric) ? Number(numeric) : null;
+  const count = useCountUp(target, 620);
+  if (count == null || count === target) return <>{value}</>;
+  const minutes = Math.round(count);
+  return <>{duration ? `${Math.floor(minutes / 60)} ч ${minutes % 60} мин`
+    : count.toLocaleString('ru-RU', { maximumFractionDigits: numeric.split('.')[1]?.length ?? 0 })}</>;
+}
+
 export function Metric({ label, value, unit, hint, icon, onClick, accent = '' }: { label: string; value: ReactNode; unit?: string; hint?: string; icon?: ReactNode; onClick?: () => void; accent?: string }) {
   const content = <><span className="metric-label">{icon && <span className="metric-icon">{icon}</span>}{label}{onClick && <ChevronRight className="metric-arrow" size={16} aria-hidden />}</span>
-    <span className="metric-value">{value}{unit && <small>{unit}</small>}</span>{hint && <span className="muted text-sm">{hint}</span>}</>;
+    <span className="metric-value"><MetricNumber value={value} />{unit && <small>{unit}</small>}</span>{hint && <span className="muted text-sm">{hint}</span>}</>;
   return onClick ? <button type="button" className={`card metric ${accent}`} onClick={onClick}>{content}</button>
     : <div className={`card metric ${accent}`}>{content}</div>;
 }

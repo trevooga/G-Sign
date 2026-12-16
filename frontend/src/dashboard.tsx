@@ -29,6 +29,11 @@ export function Calendar({ today, revision, openActivity, openPlan, current }: {
   const thisYear = year === Number(today.slice(0, 4));
   const other = useResource<CalendarData>(thisYear ? undefined : calendarPath(year), revision);
   const query = thisYear ? current : other;
+  const plans = query.data?.plans ?? [];
+  const linked = new Set(plans.map(p => p.completed_activity_id));
+  const activities = (query.data?.activities ?? []).filter(a => !linked.has(a.id));
+  const dayPlans = plans.filter(p => p.date === selected);
+  const dayActivities = activities.filter(a => a.date === selected);
   function move(delta: number) {
     setAnchor(isoDate(new Date(Date.UTC(year, month - 1 + delta * (monthly ? 1 : 12), 1))));
   }
@@ -37,67 +42,61 @@ export function Calendar({ today, revision, openActivity, openPlan, current }: {
       <div className="chips">
         <Button aria-pressed={monthly} onClick={() => setMonthly(true)}>Месяц</Button>
         <Button aria-pressed={!monthly} onClick={() => setMonthly(false)}>Год</Button>
-        <Button onClick={() => setAnchor(today)}>Сегодня</Button></div>
+      </div>
       <div className="split"><Button className="icon-button" aria-label="Предыдущий период" onClick={() => move(-1)}><ChevronLeft size={18} /></Button>
         {monthly ? <input aria-label="Месяц календаря" type="month" value={anchor.slice(0, 7)} onChange={e => { if (e.target.value) setAnchor(`${e.target.value}-01`); }} />
           : <strong className="text-sm">{year}</strong>}
         <Button className="icon-button" aria-label="Следующий период" onClick={() => move(1)}><ChevronRight size={18} /></Button></div>
     </div>
-    <Result query={query}>{value => {
-      const plans = value.plans ?? [];
-      const linked = new Set(plans.map(p => p.completed_activity_id));
-      const activities = (value.activities ?? []).filter(a => !linked.has(a.id));
-      const dayPlans = plans.filter(p => p.date === selected);
-      const dayActivities = activities.filter(a => a.date === selected);
-      return <>
-        <motion.div key={monthly ? first : year} className={monthly ? 'calendar-grid' : 'year-grid'} initial={reduced ? false : { opacity: 0, x: direction * 18 }} animate={{ opacity: 1, x: 0 }} transition={{ duration: .22, ease: [.2, .75, .25, 1] }}
-          drag="x" dragMomentum={false} dragConstraints={{ left: 0, right: 0 }}
-          dragElastic={reduced ? 0 : .32}
-          onDragEnd={(_, { offset: { x, y } }) => {
-            if (Math.abs(x) < 45 || Math.abs(x) <= Math.abs(y) * 1.3) return;
-            ignoreClick.current = Date.now() + 250;
-            move(x < 0 ? 1 : -1);
+    {query.error && <p role="alert">{query.error} <Button onClick={query.reload}>Повторить</Button></p>}
+    <div aria-busy={!query.data} className="calendar-stage">
+      <motion.div key={monthly ? first : year} className={monthly ? 'calendar-grid' : 'year-grid'} initial={reduced ? false : { x: direction * 16 }} animate={{ x: 0 }} transition={{ duration: .22, ease: [.2, .75, .25, 1] }}
+        drag="x" dragMomentum={false} dragConstraints={{ left: 0, right: 0 }}
+        dragElastic={reduced ? 0 : .32}
+        onDragEnd={(_, { offset: { x, y } }) => {
+          if (Math.abs(x) < 45 || Math.abs(x) <= Math.abs(y) * 1.3) return;
+          ignoreClick.current = Date.now() + 250;
+          move(x < 0 ? 1 : -1);
+        }}>
+        {!monthly ? Array.from({ length: 12 }, (_, i) => {
+          const start = isoDate(new Date(Date.UTC(year, i, 1)));
+          const inMonth = (entry: Plan | Activity) => entry.date.startsWith(start.slice(0, 7));
+          const total = plans.filter(inMonth).length + activities.filter(inMonth).length;
+          return <Button key={start} onClick={() => {
+            if (Date.now() < ignoreClick.current) return;
+            setAnchor(start);
+            setMonthly(true);
           }}>
-          {!monthly ? Array.from({ length: 12 }, (_, i) => {
-            const start = isoDate(new Date(Date.UTC(year, i, 1)));
-            const inMonth = (entry: Plan | Activity) => entry.date.startsWith(start.slice(0, 7));
-            const total = plans.filter(inMonth).length + activities.filter(inMonth).length;
-            return <Button key={start} onClick={() => {
-              if (Date.now() < ignoreClick.current) return;
-              setAnchor(start);
-              setMonthly(true);
-            }}>
-              {dateText(start, { month: 'long' })}<small>{total || '—'}</small>
-            </Button>;
-          }) : <>
-          {weekdays.map(name => <span className="muted text-xs" key={name}>{name}</span>)}
-          {Array.from({ length: weekday(first) }, (_, i) => <span key={`gap-${i}`} />)}
-          {Array.from({ length: count }, (_, i) => {
-            const day = shiftDate(first, i);
-            const events = [
-              ...plans.filter(p => p.date === day).map(p => ({ key: `p${p.id}`, name: p.title, sport: p.workout?.sport, kind: p.kind })),
-              ...activities.filter(a => a.date === day).map(a => ({ key: `a${a.id}`, name: a.name, sport: a.type, kind: '' })),
-            ];
-            const names = events.map(event => event.name).filter(Boolean).join(', ');
-            return <Button key={day} aria-current={day === today ? 'date' : undefined}
-              aria-label={`${dateText(day)} · событий: ${events.length}${names ? ` · ${names}` : ''}`}
-              onClick={() => { if (Date.now() >= ignoreClick.current) setSelected(day); }}>
-              {Number(day.slice(8))}
-              {!!events.length && <span className="calendar-markers" aria-hidden>{events.slice(0, 3).map(event =>
-                <span key={event.key} className={`calendar-dot sport-${sportKey(event.sport)} ${event.kind === 'race' ? 'race-dot' : ''}`} title={event.name} />
-              )}</span>}
-            </Button>;
-          })}
-          </>}
-        </motion.div>
-        {selected && <Modal title={dateText(selected)} close={() => setSelected(undefined)}>
-          {!dayPlans.length && !dayActivities.length && <Empty>В этот день нет тренировок.</Empty>}
-          {dayPlans.map(p => <Row key={p.id} title={p.title} detail={p.completed ? 'Выполнена' : p.time ?? 'Запланирована'}
-            end={<Sport type={p.workout?.sport} kind={p.kind} />} onClick={() => { setSelected(undefined); openPlan(p); }} />)}
-          {dayActivities.map(a => <ActivityRow key={a.id} activity={a} onOpen={() => { setSelected(undefined); openActivity(a); }} />)}
-        </Modal>}
-      </>;
-    }}</Result>
+            {dateText(start, { month: 'long' })}<small>{!query.data ? '…' : total || '—'}</small>
+          </Button>;
+        }) : <>
+        {weekdays.map(name => <span className="muted text-xs" key={name}>{name}</span>)}
+        {Array.from({ length: weekday(first) }, (_, i) => <span key={`gap-${i}`} />)}
+        {Array.from({ length: count }, (_, i) => {
+          const day = shiftDate(first, i);
+          const events = [
+            ...plans.filter(p => p.date === day).map(p => ({ key: `p${p.id}`, name: p.title, sport: p.workout?.sport, kind: p.kind })),
+            ...activities.filter(a => a.date === day).map(a => ({ key: `a${a.id}`, name: a.name, sport: a.type, kind: '' })),
+          ];
+          const names = events.map(event => event.name).filter(Boolean).join(', ');
+          return <Button key={day} disabled={!query.data} aria-current={day === today ? 'date' : undefined}
+            aria-label={`${dateText(day)} · событий: ${events.length}${names ? ` · ${names}` : ''}`}
+            onClick={() => { if (Date.now() >= ignoreClick.current) setSelected(day); }}>
+            {Number(day.slice(8))}
+            {!!events.length && <span className="calendar-markers" aria-hidden>{events.slice(0, 3).map(event =>
+              <span key={event.key} className={`calendar-dot sport-${sportKey(event.sport)} ${event.kind === 'race' ? 'race-dot' : ''}`} title={event.name} />
+            )}</span>}
+          </Button>;
+        })}
+        </>}
+      </motion.div>
+      {selected && <Modal title={dateText(selected)} close={() => setSelected(undefined)}>
+        {!dayPlans.length && !dayActivities.length && <Empty>В этот день нет тренировок.</Empty>}
+        {dayPlans.map(p => <Row key={p.id} title={p.title} detail={p.completed ? 'Выполнена' : p.time ?? 'Запланирована'}
+          end={<Sport type={p.workout?.sport} kind={p.kind} />} onClick={() => { setSelected(undefined); openPlan(p); }} />)}
+        {dayActivities.map(a => <ActivityRow key={a.id} activity={a} onOpen={() => { setSelected(undefined); openActivity(a); }} />)}
+      </Modal>}
+    </div>
   </Card>;
 }
 

@@ -8,7 +8,7 @@
   --ov-ink: #e8ece8;
   --ov-ink-strong: #f1f4f0;
   --ov-muted: #98a29b;
-  --ov-faint: #748078;
+  --ov-faint: #d6dbe4;
   --ov-card: rgba(22, 25, 31, .86);
   --ov-raised: #1c1f27;
   --ov-line: rgba(255, 255, 255, .075);
@@ -1354,23 +1354,8 @@
 .widget-resting-hr { --glow: #e09eac; }
 .widget-calories { --glow: #edbd89; }
 .widget-hrv { --glow: #c2a8de; }
-.widgets .widget {
-  border-radius: 26px;
-  border-color: #ffffff26;
-  background:
-    radial-gradient(110% 115% at 95% 115%, color-mix(in srgb, var(--glow) 40%, transparent), transparent 78%),
-    linear-gradient(135deg, #ffffff0f, transparent), #191c26ab;
-  box-shadow: inset 0 1px 1px #ffffff23, inset 0 -1px 3px #ffffff0b, 0 10px 24px -16px #0009;
-  -webkit-backdrop-filter: blur(20px);
-  backdrop-filter: blur(20px);
-}
-.widgets .widget-featured {
-  --glow: #ffdbb7;
-  background:
-    radial-gradient(74% 120% at 91% 110%, #e7ae8eba, transparent 86%),
-    radial-gradient(85% 130% at 25% 130%, #c280907d, transparent 82%),
-    linear-gradient(125deg, #363746cc, #59485399);
-}
+.widgets .widget { border-radius: 26px; }
+.widgets .widget-featured { --glow: #ffdbb7; }
 .widget .widget-icon { color: var(--glow); background: none; width: 18px; }
 .widget .widget-value { color: #fffaf6; font-weight: 520; letter-spacing: -.04em; }
 .widget .widget-title, .widget .widget-caption, .widget .widget-unit, .widget .widget-bar-caption { color: #e2e3e9; font-weight: 450; }

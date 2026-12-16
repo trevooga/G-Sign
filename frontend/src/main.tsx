@@ -328,7 +328,7 @@ function App() {
             {page === 'settings' && <SettingsPage data={current} {...{ revision, change }} back={() => navigate('profile')} />}
           </motion.div>;
         }}</Result>
-        {page !== 'overview' && <footer><strong>G-Sign</strong><span>Ваши данные после синхронизации с Garmin Connect</span></footer>}
+        {page !== 'overview' && page !== 'workouts' && <footer><strong>G-Sign</strong><span>Ваши данные после синхронизации с Garmin Connect</span></footer>}
         <KeyboardTools />
       </main>
       {data && plan && (plan.edit ? <PlanEditorDialog key={`edit-${plan.plan.id}`} initial={plan.plan} data={data} change={change} close={() => setPlan(undefined)} />

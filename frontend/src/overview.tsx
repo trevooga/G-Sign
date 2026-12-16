@@ -1,4 +1,5 @@
-import { useEffect, useId, useMemo, useRef, useState, type ReactNode } from 'react';
+import { useCountUp } from './ui';
+import { useEffect, useId, useMemo, useState, type ReactNode } from 'react';
 import * as Tooltip from '@radix-ui/react-tooltip';
 import { motion, useReducedMotion } from 'motion/react';
 import {
@@ -45,43 +46,6 @@ type Tip = {
   color: string;
   phases?: { label: string; value: string; color: string }[];
 };
-
-/** Counts a number up to its real value, skipping the animation for reduced-motion users. */
-function useCountUp(target: number | null | undefined, duration = 700, delay = 0) {
-  const reduced = useReducedMotion();
-  const [display, setDisplay] = useState<number | null>(() => (target == null ? null : 0));
-  const current = useRef(0);
-  useEffect(() => {
-    if (target == null) {
-      current.current = 0;
-      setDisplay(null);
-      return;
-    }
-    if (reduced) {
-      current.current = target;
-      setDisplay(target);
-      return;
-    }
-    const from = current.current;
-    const start = performance.now() + delay;
-    let frame = 0;
-    const step = (now: number) => {
-      const progress = Math.min(1, Math.max(0, (now - start) / duration));
-      const eased = 1 - Math.pow(1 - progress, 3);
-      const next = from + (target - from) * eased;
-      current.current = next;
-      setDisplay(next);
-      if (progress < 1) frame = requestAnimationFrame(step);
-      else {
-        current.current = target;
-        setDisplay(target);
-      }
-    };
-    frame = requestAnimationFrame(step);
-    return () => cancelAnimationFrame(frame);
-  }, [target, reduced, duration, delay]);
-  return display;
-}
 
 function average(values: (number | null | undefined)[]) {
   const valid = values.filter((value): value is number => typeof value === 'number' && Number.isFinite(value));

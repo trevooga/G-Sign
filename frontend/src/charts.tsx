@@ -1,3 +1,5 @@
+import * as Dialog from '@radix-ui/react-dialog';
+import { Maximize2, Minimize2 } from 'lucide-react';
 import { useEffect, useLayoutEffect, useMemo, useRef, useState, type PointerEvent, type ReactNode, type RefObject } from 'react';
 import ReactEChartsCore from 'echarts-for-react/lib/core';
 import * as echarts from 'echarts/core';
@@ -25,7 +27,7 @@ const palette = {
     band: 'rgba(185, 110, 49,.1)',
   },
   dark: {
-    ink: '#93a097',
+    ink: '#d2d6df',
     axis: 'rgba(255,255,255,.16)',
     grid: 'rgba(255,255,255,.08)',
     series: ['#e0b18a', '#7f9aa3', '#b08c94', '#8799b3', '#a99c7c', '#9a8fae'],
@@ -96,9 +98,35 @@ function ChartTip({ anchor, plotRef, light, children }: {
     data-tone={light ? 'light' : 'dark'} aria-hidden={anchor ? undefined : true}>{children}</div>;
 }
 
+function ChartView({ children, title, expanded, setExpanded }: {
+  children: ReactNode; title: string; expanded: boolean; setExpanded: (value: boolean) => void;
+}) {
+  const frame = useRef<HTMLDivElement>(null);
+  const height = useRef(0);
+  return <Dialog.Root open={expanded} onOpenChange={setExpanded}>
+    <div className="chart-frame" ref={frame} style={expanded ? { height: height.current } : undefined}>
+      {!expanded && children}
+      <Dialog.Trigger className="chart-expand" aria-label="Развернуть график"
+        onClick={() => { height.current = frame.current?.offsetHeight ?? 0; }}>
+        <Maximize2 size={17} aria-hidden />
+      </Dialog.Trigger>
+    </div>
+    <Dialog.Portal>
+      <Dialog.Overlay className="chart-veil" />
+      <Dialog.Content className="chart-screen" aria-describedby={undefined}>
+        <header><Dialog.Title>{title}</Dialog.Title>
+          <Dialog.Close aria-label="Свернуть график"><Minimize2 size={20} aria-hidden /></Dialog.Close>
+        </header>
+        {children}
+      </Dialog.Content>
+    </Dialog.Portal>
+  </Dialog.Root>;
+}
+
 export function Timeline({ detail, timezone, light = false }: { detail: Detail; timezone: string; light?: boolean }) {
   const reduced = useReducedMotion();
   const tone = palette[light ? 'light' : 'dark'];
+  const [expanded, setExpanded] = useState(false);
   const plotRef = useRef<HTMLDivElement>(null);
   const pointers = useRef<Pointers>(new Map());
   const pointer = useRef<number | null>(null);
@@ -219,7 +247,7 @@ export function Timeline({ detail, timezone, light = false }: { detail: Detail; 
     };
     node.addEventListener('wheel', onWheel, { passive: false });
     return () => node.removeEventListener('wheel', onWheel);
-  }, [hasPlot, leftPad, rightPad, total, minSpan]);
+  }, [expanded, hasPlot, leftPad, rightPad, total, minSpan]);
   useEffect(() => {
     const cancel = () => { pointers.current.clear(); pointer.current = null; gesture.current = null; setActive(null); };
     window.addEventListener('blur', cancel);
@@ -227,7 +255,8 @@ export function Timeline({ detail, timezone, light = false }: { detail: Detail; 
   }, []);
 
   if (!series.length) return <><Empty>Для этой записи нет доступных временных рядов.</Empty><Notes notes={detail.notes} /></>;
-  return <div className="chart-section stack" data-testid="timeline-section" data-tone={light ? 'light' : 'dark'}>
+  return <ChartView title={detail.title} expanded={expanded} setExpanded={setExpanded}>
+    <div className="chart-section stack" data-testid="timeline-section" data-tone={light ? 'light' : 'dark'}>
     <div className="chart-toolbar">
       {series.length > 1 && <div className="chips" role="group" aria-label="Ряды измерений">{series.map(s => <Button key={s.id} aria-pressed={selected.includes(s.id)}
         onClick={() => setSelected(ids => ids.includes(s.id) ? ids.filter(id => id !== s.id) : [...ids, s.id])}>
@@ -288,7 +317,7 @@ export function Timeline({ detail, timezone, light = false }: { detail: Detail; 
             : clamp(from + (event.key === 'ArrowLeft' ? -step : step), range[0], range[1]);
           setActive({ x, px: leftPad + ((x - range[0]) / span) * track, py: Math.round(rect.height * 0.4), mode: 'keyboard' });
         }}>
-        <ReactEChartsCore echarts={echarts} option={option} replaceMerge={['yAxis', 'series']} lazyUpdate style={{ height: 'clamp(195px, 25dvh, 255px)' }} />
+        <ReactEChartsCore echarts={echarts} option={option} replaceMerge={['yAxis', 'series']} lazyUpdate style={{ height: expanded ? '100%' : 'clamp(195px, 25dvh, 255px)' }} />
         <div className="chart-layer" aria-hidden="true" style={{ left: leftPad, right: rightPad, top: 16, bottom: 30 }}>
           <span className={`chart-cursor${active ? ' is-visible' : ''}`}
             style={{ left: `${clamp((shown ? shown.x : range[0]) - range[0], 0, span) / span * 100}%` }} />
@@ -309,8 +338,8 @@ export function Timeline({ detail, timezone, light = false }: { detail: Detail; 
         </ChartTip>
       </div>
     </> : <Empty>Выберите хотя бы один ряд.</Empty>}
-    <Notes notes={detail.notes} />
-  </div>;
+    {!expanded && <Notes notes={detail.notes} />}
+  </div></ChartView>;
 }
 
 function Notes({ notes }: { notes: Detail['notes'] }) {
@@ -322,6 +351,7 @@ export function TrendBars({ values, label, light = false, unit = 'ч' }: {
 }) {
   const reduced = useReducedMotion();
   const tone = palette[light ? 'light' : 'dark'];
+  const [expanded, setExpanded] = useState(false);
   const plotRef = useRef<HTMLDivElement>(null);
   const pointers = useRef<Pointers>(new Map());
   const pointer = useRef<number | null>(null);
@@ -413,7 +443,7 @@ export function TrendBars({ values, label, light = false, unit = 'ч' }: {
     };
     node.addEventListener('wheel', onWheel, { passive: false });
     return () => node.removeEventListener('wheel', onWheel);
-  }, [hasData, totalCount, minCount]);
+  }, [expanded, hasData, totalCount, minCount]);
   useEffect(() => {
     const cancel = () => { pointers.current.clear(); pointer.current = null; gesture.current = null; setActive(null); };
     window.addEventListener('blur', cancel);
@@ -422,7 +452,8 @@ export function TrendBars({ values, label, light = false, unit = 'ч' }: {
 
   if (!hasData) return <Empty>Пока нет измерений за этот период.</Empty>;
   const tipItem = shown ? values[clamp(shown.index, 0, lastIndex)] : null;
-  return <div className="chart-section stack" data-testid="trend-bars-section" data-tone={light ? 'light' : 'dark'} role="group" aria-label={label}>
+  return <ChartView title={label} expanded={expanded} setExpanded={setExpanded}>
+    <div className="chart-section stack" data-testid="trend-bars-section" data-tone={light ? 'light' : 'dark'} role="group" aria-label={label}>
     <div className="chart-toolbar">
       <span className="chart-range-label" data-testid="chart-range-label">{`${shortDate(values[from].date)} — ${shortDate(values[to].date)}`}</span>
     </div>
@@ -478,7 +509,7 @@ export function TrendBars({ values, label, light = false, unit = 'ч' }: {
         setActive({ index, px: 44 + ((index - from + .5) / Math.max(1, windowCount)) * track,
           py: Math.round(rect.height * 0.42), mode: 'keyboard' });
       }}>
-      <ReactEChartsCore echarts={echarts} option={option} style={{ height: 206 }} />
+      <ReactEChartsCore echarts={echarts} option={option} style={{ height: expanded ? '100%' : 206 }} />
       <div className="chart-layer" aria-hidden="true" style={{ left: 44, right: 14, top: 16, bottom: 30 }}>
         <span className={`bar-band${active ? ' is-visible' : ''}`} style={{
           left: `${(shown ? clamp(shown.index, from, to) - from : 0) * 100 / Math.max(1, windowCount)}%`,
@@ -498,7 +529,7 @@ export function TrendBars({ values, label, light = false, unit = 'ч' }: {
         </>}
       </ChartTip>
     </div>
-  </div>;
+  </div></ChartView>;
 }
 
 export function DetailContent({ detail, timezone, light }: { detail: Detail; timezone: string; light?: boolean }) {

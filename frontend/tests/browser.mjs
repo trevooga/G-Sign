@@ -103,6 +103,30 @@ const button = (page, name) => page.getByRole('button', { name, exact: true });
 const nav = (page, name) => page.getByRole('navigation', { name: 'Разделы' }).getByRole('link', { name, exact: true });
 
 /** The theme is forced dark regardless of Telegram's colorScheme. Read actual computed surfaces. */
+async function assertGlass(locator) {
+  const glass = await locator.evaluate(element => {
+    const css = getComputedStyle(element);
+    return [css.backgroundImage, css.backgroundColor, css.backdropFilter];
+  });
+  assert.equal(glass[0], 'none');
+  assert.match(glass[1], /rgba\(.*?, 0\.0\d+\)/);
+  assert.match(glass[2], /blur/);
+}
+
+async function assertExpandedChart(page, section) {
+  const frame = section.locator('..');
+  await frame.getByRole('button', { name: 'Развернуть график' }).click();
+  const screen = page.locator('.chart-screen');
+  await expect(screen).toBeVisible();
+  const plot = screen.locator('.chart-plot, .bar-chart');
+  await expect(plot).toHaveCSS('background-color', 'rgba(0, 0, 0, 0)');
+  await expect.poll(async () => (await plot.locator('canvas').first().boundingBox())?.height ?? 0)
+    .toBeGreaterThan(page.viewportSize().height * .5);
+  await screen.getByRole('button', { name: 'Свернуть график' }).click();
+  await expect(screen).toHaveCount(0);
+  await expect(section).toBeVisible();
+}
+
 async function assertDarkSurface(locator, label) {
   const css = await locator.evaluate(element => {
     const style = getComputedStyle(element);
@@ -244,7 +268,7 @@ try {
   const desktop = await openPage(browser, { viewport: { width: 1440, height: 1100 }, reducedMotion: 'reduce' });
   await expect(desktop.locator('html')).toHaveAttribute('data-theme', 'dark');
   await assertDarkSurface(desktop.locator('html'), 'html canvas');
-  await assertDarkSurface(desktop.locator('[data-widget]').first(), 'overview widget');
+  await assertGlass(desktop.locator('[data-widget]').first(), 'overview widget');
   assert.equal(await desktop.locator('[data-widget]').count(), 7, 'overview has 7 widgets');
   const widgetIds = await desktop.locator('[data-widget]').evaluateAll(nodes => nodes.map(node => node.dataset.widget));
   assert.equal(new Set(widgetIds).size, 7, 'widget ids are unique');
@@ -313,6 +337,7 @@ try {
   const sleepSections = desktop.getByTestId('timeline-section');
   await expect(sleepSections).toHaveCount(2);
   await assertGestureChart(sleepSections.first());
+  await assertExpandedChart(desktop, sleepSections.first());
   await axe(desktop, 'sleep');
   await capture(desktop, 'react-sleep-desktop');
   await button(desktop, 'Неделя').click();
@@ -321,6 +346,7 @@ try {
   await expect(desktop.getByRole('group', { name: 'Часы сна по дням' }).locator('canvas').first()).toBeVisible();
   await assertNoSliders(desktop, 'weekly sleep page');
   await assertGestureChart(barSection);
+  await assertExpandedChart(desktop, barSection);
   await assertPressOnlyChart(desktop, barSection.getByTestId('trend-bars'), barSection.getByTestId('chart-tooltip'), {
     expectText: 'Часы сна по дням', label: 'weekly sleep bars',
   });
@@ -332,8 +358,8 @@ try {
   const heatGroup = desktop.locator('[role=group][aria-label*="Дневные значения шагов"]');
   await expect(heatGroup).toBeVisible();
   await expect(heatGroup).toHaveAttribute('aria-label', /Дневные значения шагов за \d{4} год/);
-  await assertDarkSurface(desktop.locator('.heat-card'), 'heatmap card');
-  await assertDarkSurface(desktop.locator('.metric').first(), 'profile metric card');
+  await assertGlass(desktop.locator('.heat-card'), 'heatmap card');
+  await assertGlass(desktop.locator('.metric').first(), 'profile metric card');
   assert.equal(await desktop.locator('.heat-selection').count(), 0, 'old heat selection is gone');
   assert.equal(await desktop.getByText('Выберите день').count(), 0, 'no permanent «Выберите день» prompt');
   assert.equal(await desktop.getByText(/\d{4}-\d{2}-\d{2}/).count(), 0, 'no permanent ISO date on profile');
@@ -711,7 +737,7 @@ try {
   assert.equal(mobile.viewportSize().height, 844);
   await expect(mobile.locator('html')).toHaveAttribute('data-theme', 'dark');
   await assertDarkSurface(mobile.locator('html'), 'mobile html canvas');
-  await assertDarkSurface(mobile.locator('[data-widget]').first(), 'mobile widget');
+  await assertGlass(mobile.locator('[data-widget]').first(), 'mobile widget');
   await expect(mobile.locator('html')).toHaveAttribute('data-telegram-ready', 'true');
   await expect(mobile.locator('html')).toHaveAttribute('data-telegram-expanded', 'true');
   assert.equal(await mobile.locator('html').evaluate(node => getComputedStyle(node).getPropertyValue('--tg-inset-top').trim()), '18px', 'Telegram safe-area + content insets are applied');
@@ -821,6 +847,7 @@ try {
   await calendar.evaluate(node => node.scrollIntoView({ block: 'center' }));
   const monthInput = mobile.getByLabel('Месяц календаря');
   const initialMonth = await monthInput.inputValue();
+  await expect(mobile.locator('.calendar-card').getByText('Сегодня')).toHaveCount(0);
   const gridBox = await calendar.boundingBox();
   const gridY = gridBox.y + gridBox.height / 2;
   await touch.down({ x: 275, y: gridY });
@@ -830,6 +857,7 @@ try {
   }
   await touch.up();
   await expect(monthInput).not.toHaveValue(initialMonth);
+  assert.equal((await calendar.boundingBox()).height, gridBox.height);
   await expect(mobile.getByRole('dialog')).toHaveCount(0);
   await mobile.getByLabel('Предыдущий период').click();
   await expect(monthInput).toHaveValue(initialMonth);
@@ -848,6 +876,7 @@ try {
   await axe(mobile, 'mobile activity dialog');
   await capture(mobile, 'react-workout-mobile');
 
+  await assertExpandedChart(mobile, mobileWorkout.getByTestId('timeline-section').first());
   // Pinch out on the timeline zooms the time range; reset brings the full range back.
   const mobileSection = mobileWorkout.getByTestId('timeline-section').first();
   const mobileRange = mobileSection.getByTestId('chart-range-label');

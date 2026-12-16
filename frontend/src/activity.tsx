@@ -43,13 +43,10 @@ export function ActivityRow({ activity, onOpen, detail, gSign = false }: { activ
 }
 
 export function ActivityHistory({ openActivity, revision, plans = [] }: { openActivity: OpenActivity; revision: number; plans?: Plan[] }) {
-  return <Fold title="История тренировок"><History openActivity={openActivity} revision={revision} plans={plans} /></Fold>;
-}
-function History({ openActivity, revision, plans }: { openActivity: OpenActivity; revision: number; plans: Plan[] }) {
   const [range, setRange] = useState('90');
   const [page, setPage] = useState(0);
   const query = useResource<Activity[] | null>(`activities?days=${range}`, revision);
-  return <>
+  return <Fold title="История тренировок">
     <div className="split"><p className="muted">Записанные активности Garmin</p>
       <Field label="Период истории"><select value={range} onChange={event => { setRange(event.target.value); setPage(0); }}>
         <option value="30">За 30 дней</option><option value="90">За 90 дней</option><option value="all">Вся загруженная история</option>
@@ -63,7 +60,7 @@ function History({ openActivity, revision, plans }: { openActivity: OpenActivity
           onOpen={() => openActivity(a)} />)}</div>
         <Pager page={current} total={total} onChange={setPage} /></> : <Empty>За этот период записанных тренировок нет.</Empty>;
     }}</Result>
-  </>;
+  </Fold>;
 }
 
 function wholeActivityWorkout(activity: Activity): Workout {

@@ -30,6 +30,7 @@ body:has([role="dialog"]) .add-workout-fab {
     inset 0 1px 0 rgba(255, 255, 255, 0.22);
   cursor: pointer;
   transition:
+    bottom .32s ease,
     transform 0.32s cubic-bezier(0.22, 1, 0.36, 1),
     box-shadow 0.32s ease,
     border-color 0.2s ease;
@@ -536,23 +537,27 @@ body:has([role="dialog"]) .add-workout-fab {
   --rim: inset 0 1px 1px #ffffff40, inset 1px 0 2px #ffffff16,
     inset 0 -2px 4px #ffffff0c, 0 8px 18px -12px #0009;
 }
-.workspace :is(.card, .metric, .upcoming-highlight, .widgets .widget),
-:is(.button, .icon-button, .fold-trigger, .add-workout-fab, .upcoming-cta, .map-card, .row-button) {
+/* The moving page backdrop supplies all colour. Nested controls share the
+   parent's blur instead of compositing a filter for every day or list row. */
+:is(.workspace, .dialog) :is(.card, .metric, .upcoming-highlight, .widgets .widget) {
+  background: rgb(255 255 255 / 5%);
+  border: 1px solid #ffffff26;
   box-shadow: var(--rim);
-  -webkit-backdrop-filter: blur(22px) saturate(125%);
-  backdrop-filter: blur(22px) saturate(125%);
+  -webkit-backdrop-filter: blur(18px);
+  backdrop-filter: blur(18px);
 }
-.workspace :is(.metric, .card, .upcoming-highlight),
-.button:not(.primary, .danger, [aria-pressed=true], [aria-current], :hover) {
-  background: linear-gradient(150deg, #ffffff16, #ffffff02 60%), #13172087;
+.workspace :is(.card, .metric, .upcoming-highlight, .widget)::before,
+.workspace :is(.card, .metric, .upcoming-highlight, .widget)::after { background: none; }
+.workspace :is(.metric-label, .metric > .muted, .metric .metric-value small) { color: #d7dbe3; }
+.workspace .metric-icon { background: #ffffff0a; }
+.workspace :is(.button, .icon-button, .fold-trigger):not(.primary, .danger, [aria-pressed=true], [aria-current], :hover) {
+  background: #ffffff0b;
   border-color: #ffffff24;
-}
-.workspace .widgets .widget:not(.widget-featured) {
-  background: radial-gradient(105% 120% at 98% 110%, color-mix(in srgb, var(--glow) 42%, transparent), transparent 82%),
-    linear-gradient(140deg, #ffffff10, transparent), #12162485;
+  box-shadow: inset 0 1px 1px #ffffff24;
 }
 :is(.plan-card, .activity-card, .upcoming-item)[data-sport] {
-  background: linear-gradient(115deg, color-mix(in srgb, var(--sport-ink) 34%, transparent), transparent 110%), #11141dbd;
+  background: #ffffff09;
+  border-left: 3px solid var(--sport-ink);
   border-color: color-mix(in srgb, var(--sport-ink) 52%, transparent);
   box-shadow: var(--rim);
 }
@@ -570,13 +575,13 @@ body:has([role="dialog"]) .add-workout-fab {
 }
 .year-grid .button { flex-direction: column; padding: 12px 2px; text-transform: capitalize; }
 .year-grid small { color: var(--accent-deep); }
-.workspace:has(.overview) { min-height: 0; padding-bottom: 24px; }
+.workspace:has(.overview, .calendar-card) { min-height: 0; padding-bottom: 24px; }
 @media (max-width: 760px) {
-  .workspace:has(.overview) { padding-bottom: calc(84px + var(--safe-bottom)); }
+  .workspace:has(.overview, .calendar-card) { padding-bottom: calc(84px + var(--safe-bottom)); }
 }
 .workout-map[data-sport] {
   border-color: color-mix(in srgb, var(--sport-ink) 38%, transparent);
-  background: linear-gradient(145deg, color-mix(in srgb, var(--sport-ink) 17%, transparent), transparent 60%), #171b24b3;
+  background: #ffffff09;
 }
 .workout-map[data-sport] .workout-map-icon { color: var(--sport-ink); }
 .calendar-dot.sport-running { background: #f3aa89; }
@@ -586,4 +591,29 @@ body:has([role="dialog"]) .add-workout-fab {
 .calendar-dot.sport-walking { background: #b1d994; }
 @media (max-width: 760px) {
   .overview .upcoming-actions { padding-right: 56px; }
+  .shell:has(#navigation.nav-hidden) .add-workout-fab { bottom: calc(14px + var(--safe-bottom)); }
+  .page-content:has(.calendar-card) > .fold:last-child { margin-right: 62px; }
 }
+
+.calendar-grid { grid-template-rows: 20px; grid-auto-rows: 1fr; height: 338px; }
+.calendar-stage { overflow: clip; }
+.calendar-stage .button { -webkit-backdrop-filter: none; backdrop-filter: none; }
+.workspace .fold { -webkit-backdrop-filter: none; backdrop-filter: none; }
+@media (min-width: 761px) { .sidebar { background: #ffffff09; box-shadow: var(--rim); } }
+@media (max-width: 760px) {
+  .calendar-grid { height: 314px; }
+}
+@media (prefers-reduced-motion: no-preference) {
+  .page-content :is(.card, .activity-card, .plan-card, .row-button, .identity) {
+    animation: surface-in .42s var(--spring) backwards;
+  }
+  .metrics .metric:nth-child(2) { animation-delay: 45ms; }
+  .metrics .metric:nth-child(3) { animation-delay: 90ms; }
+  .metrics .metric:nth-child(4) { animation-delay: 135ms; }
+  :is(.page-content, .dialog, .brand, #navigation) svg.lucide:not(.spin) {
+    animation: icon-arrive .36s var(--spring) .06s backwards;
+  }
+  .fold-content[data-state=open] { animation: fold-in .34s var(--spring); }
+  .fold-content[data-state=closed] { animation: fold-out .22s ease-in; }
+}
+@keyframes icon-arrive { from { opacity: 0; scale: .82; } to { opacity: 1; scale: 1; } }

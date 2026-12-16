@@ -1483,7 +1483,7 @@ footer strong {
 }
 @media (max-width: 760px) { .nav-lens { border-radius: 28px; } }
 @media (max-width: 760px) {
-  #navigation { border-radius: 34px; background: #1e222cbd; border-color: #ffffff30; }
+  #navigation { border-radius: 34px; background: #151a234d; border-color: #ffffff30; }
   #navigation a { border-radius: 28px; }
   .page-header { position: relative; padding-top: 8px; }
   .page-header h1 { padding-right: 48px; }
