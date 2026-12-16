@@ -3,7 +3,7 @@ import * as Menu from '@radix-ui/react-dropdown-menu';
 import { Activity as Pulse, BarChart3, CheckCircle2, ChevronRight, Clock3, CloudOff, Copy, Download, MapPin, MoreHorizontal, Pencil, RotateCcw, Send, Trash2 } from 'lucide-react';
 import { api, deleteResource, downloadFit, useResource, type Activity, type Dashboard, type Plan, type Summary } from './api';
 import { ActivityHistory, Sport, sportEmoji, sportKey, type OpenActivity } from './activity';
-import { Calendar } from './dashboard';
+import { Calendar, calendarPath, type CalendarData } from './dashboard';
 import { Publications, WatchDelivery } from './garmin';
 import { dateText, fmt } from './format';
 import { Forecast, PlanEditor, WorkoutPreview } from './plan-editor';
@@ -14,13 +14,16 @@ export function Workouts({ data, revision, openPlan, openActivity, change }: {
   data: Dashboard; revision: number; openPlan: EditPlan; editPlan: EditPlan;
   openActivity: OpenActivity; change: () => Promise<unknown>;
 }) {
+  const current = useResource<CalendarData>(calendarPath(Number(data.today_date.slice(0, 4))), revision);
+  const month = data.today_date.slice(0, 7);
+  const completed = current.data?.activities?.filter(a => a.date.startsWith(month)).length;
   const summary = useResource<Summary>('training-summary', revision);
   const plans = [...(data.plans ?? [])].sort((a, b) => `${a.date}${a.time ?? ''}`.localeCompare(`${b.date}${b.time ?? ''}`) || a.id - b.id);
   const future = plans.filter(p => p.kind !== 'race' && !p.completed && p.date >= data.today_date);
   const races = plans.filter(p => p.kind === 'race' && !p.completed && p.date >= data.today_date);
   return <>
     <Result query={summary}>{s => <div className="metrics four">
-      <Metric label="Тренировок" value={fmt(s.activities)} hint="Последние 20 записей" icon={<Pulse size={19} />} accent="mint" />
+      <Metric label="Тренировок" value={current.data ? fmt(completed ?? 0) : '—'} hint="В этом месяце" icon={<Pulse size={19} />} accent="mint" />
       <Metric label="Дистанция" value={fmt(s.distance / 1000, 1)} unit="км" icon={<MapPin size={19} />} />
       <Metric label="Длительность" value={fmt(s.training_seconds / 60)} unit="мин" icon={<Clock3 size={19} />} />
       <Metric label="Средняя ЧСС" value={fmt(s.training_hr)} unit="уд/мин" hint="Взвешена по длительности" accent="rose" />
@@ -29,10 +32,9 @@ export function Workouts({ data, revision, openPlan, openActivity, change }: {
       <Card title="Планировщик">
         <div className="stack"><h3>Предстоящие тренировки</h3><PlanList plans={future} open={openPlan} />
           <h3 className="mt-2">Соревнования</h3><PlanList plans={races} open={openPlan} />
-          <p className="planner-fab-hint muted text-xs">Новая тренировка или соревнование — по кнопке «+» в правом нижнем углу.</p>
         </div>
       </Card>
-      <Calendar today={data.today_date} {...{ revision, openActivity, openPlan }} />
+      <Calendar current={current} today={data.today_date} {...{ revision, openActivity, openPlan }} />
     </div>
     <ActivityHistory {...{ revision, openActivity }} plans={plans} />
     <Publications connected={data.watch_delivery.connected} {...{ change, revision }} />

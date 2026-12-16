@@ -5,7 +5,6 @@ import { LineChart, BarChart } from 'echarts/charts';
 import { GridComponent } from 'echarts/components';
 import { CanvasRenderer } from 'echarts/renderers';
 import { useReducedMotion } from 'motion/react';
-import { Maximize, Minus, Plus } from 'lucide-react';
 import type { Detail, GeoPoint, Series } from './api';
 import { measurementAt, plotPoints, visiblePoints, windowRange } from './chart-data';
 import { clock, dateText, fmt } from './format';
@@ -97,21 +96,6 @@ function ChartTip({ anchor, plotRef, light, children }: {
     data-tone={light ? 'light' : 'dark'} aria-hidden={anchor ? undefined : true}>{children}</div>;
 }
 
-function ZoomControls({ light, label, canZoomIn, canZoomOut, zoomIn, zoomOut, reset, resetDisabled }: {
-  light: boolean; label: string; canZoomIn: boolean; canZoomOut: boolean;
-  zoomIn: () => void; zoomOut: () => void; reset: () => void; resetDisabled: boolean;
-}) {
-  return <div className="chart-zoom-controls" role="group" aria-label="Масштаб графика">
-    <span className="chart-range-label" data-testid="chart-range-label">{label}</span>
-    <Button className="icon-button" data-testid="chart-zoom-in" aria-label="Приблизить" title="Приблизить"
-      disabled={!canZoomIn} onClick={zoomIn}><Plus size={18} /></Button>
-    <Button className="icon-button" data-testid="chart-zoom-out" aria-label="Отдалить" title="Отдалить"
-      disabled={!canZoomOut} onClick={zoomOut}><Minus size={18} /></Button>
-    <Button className="icon-button" data-testid="chart-zoom-reset" aria-label="Показать весь график" title="Показать весь график"
-      disabled={resetDisabled} onClick={reset}><Maximize size={17} /></Button>
-  </div>;
-}
-
 export function Timeline({ detail, timezone, light = false }: { detail: Detail; timezone: string; light?: boolean }) {
   const reduced = useReducedMotion();
   const tone = palette[light ? 'light' : 'dark'];
@@ -148,9 +132,6 @@ export function Timeline({ detail, timezone, light = false }: { detail: Detail; 
   // У дневных трендов нет смысла приближаться ниже пары суток — иначе график пустеет.
   const minSpan = Math.min(total, detail.kind === 'trend' ? 2 * 86400 : 5);
   const fitSpan = (desired: number) => Math.min(total, Math.max(minSpan, desired));
-  const isFull = range[0] <= 1e-6 && range[1] >= total - 1e-6;
-  const canZoomIn = span > minSpan + 1e-6;
-  const canZoomOut = !isFull;
   const dateFormat = useMemo(() => new Intl.DateTimeFormat('ru-RU', detail.kind === 'trend'
     ? { day: '2-digit', month: '2-digit', timeZone: 'UTC' }
     : { hour: '2-digit', minute: '2-digit', timeZone: timezone }), [detail.kind, timezone]);
@@ -184,16 +165,6 @@ export function Timeline({ detail, timezone, light = false }: { detail: Detail; 
       silent: true, emphasis: { disabled: true }, z: 2,
     })),
   }), [visible, range, reduced, light, leftPad, rightPad, dateFormat, tone, xLabel]);
-
-  const zoomBy = (factor: number) => {
-    setActive(null);
-    setRange(([start, end]) => {
-      const size = fitSpan((end - start) * factor);
-      const center = (start + end) / 2;
-      return windowRange(center - size / 2, size, total);
-    });
-  };
-  const resetZoom = () => { setActive(null); setRange([0, total]); };
 
   const scrubAt = (event: PointerEvent<HTMLDivElement>) => {
     const rect = event.currentTarget.getBoundingClientRect();
@@ -258,19 +229,13 @@ export function Timeline({ detail, timezone, light = false }: { detail: Detail; 
   if (!series.length) return <><Empty>Для этой записи нет доступных временных рядов.</Empty><Notes notes={detail.notes} /></>;
   return <div className="chart-section stack" data-testid="timeline-section" data-tone={light ? 'light' : 'dark'}>
     <div className="chart-toolbar">
-      <div className="chips" role="group" aria-label="Ряды измерений">{series.map(s => <Button key={s.id} aria-pressed={selected.includes(s.id)}
+      {series.length > 1 && <div className="chips" role="group" aria-label="Ряды измерений">{series.map(s => <Button key={s.id} aria-pressed={selected.includes(s.id)}
         onClick={() => setSelected(ids => ids.includes(s.id) ? ids.filter(id => id !== s.id) : [...ids, s.id])}>
         <span className="series-dot" style={{ backgroundColor: s.color }} />{s.name}{s.unit && ` · ${s.unit}`}
-      </Button>)}</div>
-      <ZoomControls light={light} label={`${xLabel(range[0])} — ${xLabel(range[1])}`}
-        canZoomIn={canZoomIn} canZoomOut={canZoomOut} resetDisabled={isFull}
-        zoomIn={() => zoomBy(.5)} zoomOut={() => zoomBy(2)} reset={resetZoom} />
+      </Button>)}</div>}
+      <span className="chart-range-label" data-testid="chart-range-label">{`${xLabel(range[0])} — ${xLabel(range[1])}`}</span>
     </div>
     {visible.length ? <>
-      <p className="chart-hint muted text-xs">Слева: {visible[0].name}{visible[0].unit && `, ${visible[0].unit}`}.
-        {visible[1] && ` Справа: ${visible[1].name}${visible[1].unit ? `, ${visible[1].unit}` : ''}.`}
-        {visible.length > 2 && ' Остальные ряды — со своими шкалами.'}
-        {' '}Нажмите и удерживайте график, чтобы увидеть значения. Масштаб — кнопки, Ctrl + колесо или щипок двумя пальцами.</p>
       <div className="chart-plot" ref={plotRef} data-testid="timeline" data-tone={light ? 'light' : 'dark'} role="group" tabIndex={0}
         aria-label={`${detail.title}: временные ряды. Нажмите и удерживайте график или используйте стрелки влево и вправо, чтобы увидеть значения.`}
         onPointerDown={event => {
@@ -370,9 +335,6 @@ export function TrendBars({ values, label, light = false, unit = 'ч' }: {
   const to = clamp(range[1], from, lastIndex);
   const windowCount = to - from + 1;
   const minCount = Math.min(3, Math.max(1, totalCount));
-  const isFull = from <= 0 && to >= lastIndex;
-  const canZoomIn = totalCount > minCount && windowCount > minCount;
-  const canZoomOut = totalCount > minCount && !isFull;
   const slice = useMemo(() => values.slice(from, to + 1), [values, from, to]);
   const activeIndex = active ? clamp(active.index, from, to) : null;
   const hasData = values.some(item => item.value != null);
@@ -396,18 +358,6 @@ export function TrendBars({ values, label, light = false, unit = 'ч' }: {
       } })),
     }],
   }), [slice, from, activeIndex, reduced, light, tone]);
-
-  const zoomBy = (factor: number) => {
-    setActive(null);
-    setRange(([start, end]) => {
-      const current = end - start + 1;
-      const next = clamp(Math.round(current * factor), minCount, totalCount);
-      const center = (start + end) / 2;
-      const first = clamp(Math.round(center - (next - 1) / 2), 0, Math.max(0, totalCount - next));
-      return [first, first + next - 1];
-    });
-  };
-  const resetZoom = () => { setActive(null); setRange([0, lastIndex]); };
 
   const barAt = (event: PointerEvent<HTMLDivElement>) => {
     const rect = event.currentTarget.getBoundingClientRect();
@@ -474,10 +424,7 @@ export function TrendBars({ values, label, light = false, unit = 'ч' }: {
   const tipItem = shown ? values[clamp(shown.index, 0, lastIndex)] : null;
   return <div className="chart-section stack" data-testid="trend-bars-section" data-tone={light ? 'light' : 'dark'} role="group" aria-label={label}>
     <div className="chart-toolbar">
-      <span className="chart-hint muted text-xs">Нажмите и удерживайте столбец, чтобы увидеть значение. Масштаб — кнопки, Ctrl + колесо или щипок двумя пальцами.</span>
-      <ZoomControls light={light} label={`${shortDate(values[from].date)} — ${shortDate(values[to].date)}`}
-        canZoomIn={canZoomIn} canZoomOut={canZoomOut} resetDisabled={isFull}
-        zoomIn={() => zoomBy(.5)} zoomOut={() => zoomBy(2)} reset={resetZoom} />
+      <span className="chart-range-label" data-testid="chart-range-label">{`${shortDate(values[from].date)} — ${shortDate(values[to].date)}`}</span>
     </div>
     <div className="bar-chart" ref={plotRef} data-testid="trend-bars" data-tone={light ? 'light' : 'dark'} role="group" tabIndex={0}
       aria-label={`${label}: нажмите и удерживайте столбец или используйте стрелки влево и вправо, чтобы увидеть значение.`}

@@ -45,6 +45,24 @@ export function Heatmap({ initial, revision, today }: { initial: ProfileStats; r
   const alignedFor = useRef<number | null>(null);
   const pointerType = useRef('');
   const touchAt = useRef(0);
+  useEffect(() => {
+    const grid = gridRef.current;
+    if (!grid) return;
+    // Decide before native scrolling starts. A deliberate hold locks inspection.
+    let started = 0;
+    const start = () => { started = performance.now(); };
+    const move = (event: TouchEvent) => {
+      if (event.touches.length === 1 && event.cancelable && performance.now() - started >= 150) {
+        event.preventDefault();
+      }
+    };
+    grid.addEventListener('touchstart', start, { passive: true });
+    grid.addEventListener('touchmove', move, { passive: false });
+    return () => {
+      grid.removeEventListener('touchstart', start);
+      grid.removeEventListener('touchmove', move);
+    };
+  }, [year, data]);
   const hideTimer = useRef<number | undefined>(undefined);
 
   const calendar = useMemo(() => {
@@ -398,7 +416,7 @@ export function Heatmap({ initial, revision, today }: { initial: ProfileStats; r
                       key={day.date}
                       type="button"
                       data-date={day.date}
-                      className={`heat-square heat-${level}${day.date === today ? ' is-today' : ''}${isActive ? ' is-active' : ''}`}
+                      className={`heat-square heat-${level}${isActive ? ' is-active' : ''}`}
                       aria-label={label}
                       aria-current={day.date === today ? 'date' : undefined}
                       aria-describedby={isActive ? 'heat-tooltip' : undefined}

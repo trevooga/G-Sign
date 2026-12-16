@@ -190,6 +190,23 @@ function App() {
   const light = useTelegramTheme();
   const reduced = useReducedMotion();
   const hidden = useMobileNav(page);
+  const nav = useRef<HTMLElement>(null);
+  useLayoutEffect(() => {
+    const menu = nav.current;
+    const active = menu?.querySelector<HTMLElement>('a[aria-current]');
+    if (!menu || !active) return;
+    const position = () => {
+      menu.style.setProperty('--lens-x', active.offsetLeft + 'px');
+      menu.style.setProperty('--lens-y', active.offsetTop + 'px');
+      menu.style.setProperty('--lens-w', active.offsetWidth + 'px');
+      menu.style.setProperty('--lens-h', active.offsetHeight + 'px');
+    };
+    position();
+    const observer = new ResizeObserver(position);
+    observer.observe(menu);
+    observer.observe(active);
+    return () => observer.disconnect();
+  }, [page]);
   const dashboard = useResource<Dashboard>('dashboard?days=30');
   const detail = useResource<Dashboard>(page === 'sleep' && period === 7 ? 'dashboard?days=7' : undefined);
   const data = dashboard.data;
@@ -264,14 +281,13 @@ function App() {
       <a className="brand" href="/" onClick={e => { e.preventDefault(); navigate('overview'); }} title="На главную">
         <span className="brand-mark"><Activity aria-hidden size={22} /></span><strong>G-Sign</strong>{data?.status.demo && <span className="demo-tag" title="Пример данных Garmin без подключения аккаунта">Демо</span>}</a>
       <aside className="sidebar">
-        <nav id="navigation" aria-label="Разделы" className={hidden ? 'nav-hidden' : ''} inert={hidden}>
+        <nav ref={nav} id="navigation" aria-label="Разделы" className={hidden ? 'nav-hidden' : ''} inert={hidden}>
 
+          <i aria-hidden className="nav-lens" />
           {navPages.map(key => {
             const item = pages[key], Icon = item.icon;
             return <a key={key} href={key === 'overview' ? '/' : `#${key}`} aria-current={(page === 'settings' ? 'profile' : page) === key ? 'page' : undefined}
               onClick={e => { if (!e.metaKey && !e.ctrlKey && !e.shiftKey && !e.altKey) { e.preventDefault(); navigate(key); } }}>
-              {!reduced && (page === 'settings' ? 'profile' : page) === key &&
-                <motion.i aria-hidden className="nav-lens" layoutId="nav-lens" transition={{ type: 'spring', stiffness: 380, damping: 33 }} />}
               <Icon size={20} aria-hidden /><span>{item.name}</span>
             </a>;
           })}
@@ -300,8 +316,7 @@ function App() {
           const current = { ...value, status: activeStatus ?? value.status };
           return <motion.div key={page} className="stack page-content" initial={reduced ? false : { opacity: 0, y: 16 }}
             animate={{ opacity: 1, y: 0 }} transition={{ duration: .36, ease: [0.2, 0.7, 0.2, 1] }}>
-            {page === 'overview' && <Overview data={current} {...{ openActivity, openPlan, revision, light }}
-              onSleep={() => { setSleepDate(value.last_sleep?.date ?? value.today_date); setPeriod(1); navigate('sleep'); }} onWorkouts={workouts} />}
+            {page === 'overview' && <Overview data={current} openPlan={openPlan} onWorkouts={workouts} />}
             {page === 'sleep' && <SleepPage data={period === 1 ? current : {
               ...current, summary: period === 30 ? current.summary : detail.data?.summary ?? { ...current.summary, sleep_seconds: null, hrv: null },
             }} date={sleepDate || value.last_sleep?.date || value.today_date} setDate={setSleepDate}
@@ -313,7 +328,7 @@ function App() {
             {page === 'settings' && <SettingsPage data={current} {...{ revision, change }} back={() => navigate('profile')} />}
           </motion.div>;
         }}</Result>
-        <footer><strong>G-Sign</strong><span>Ваши данные после синхронизации с Garmin Connect</span></footer>
+        {page !== 'overview' && <footer><strong>G-Sign</strong><span>Ваши данные после синхронизации с Garmin Connect</span></footer>}
         <KeyboardTools />
       </main>
       {data && plan && (plan.edit ? <PlanEditorDialog key={`edit-${plan.plan.id}`} initial={plan.plan} data={data} change={change} close={() => setPlan(undefined)} />

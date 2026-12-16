@@ -2,7 +2,7 @@ import { useEffect, useState, type ReactNode } from 'react';
 import { motion, useReducedMotion } from 'motion/react';
 import { ArrowDown, ArrowUp, ChevronDown, Clock, Copy, Repeat, Route, Target as TargetIcon, Trash2 } from 'lucide-react';
 import { api, type Criterion, type Plan, type Step, type Target, type Workout } from './api';
-import { sportNames } from './activity';
+import { sportKey, sportNames } from './activity';
 import { fmt } from './format';
 import { Button, Field, Form } from './ui';
 import { criteria, criterionUnits, durationText, equipment, kinds, newCriterion, newStep, newTarget, paceText,
@@ -261,7 +261,7 @@ export function WorkoutPreview({ workout, selectedKey, onSelect, collapsible = f
       ? 'Нажмите на этап, чтобы увидеть подробности'
       : 'Пропорциональная полоса этапов — разверните, чтобы увидеть карточки';
   return <div className={`workout-preview stack ${collapsible ? 'is-collapsible' : ''} ${expanded ? 'is-expanded' : 'is-collapsed'}`}>
-    <div className="workout-map" data-testid="workout-map">
+    <div className="workout-map" data-sport={sportKey(workout.sport)} data-testid="workout-map">
       <div className="workout-map-head">
         <div className="workout-map-title">
           <span className="workout-map-icon" aria-hidden="true"><Route size={18} /></span>

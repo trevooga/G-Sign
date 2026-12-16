@@ -57,9 +57,9 @@
 
   /* Фоновые оттенки (очень сдержанные) */
   --tint-green: #73958e55;
-  --tint-blue: #809ad080;
-  --tint-warm: #df997450;
-  --tint-mauve: #916f9955;
+  --tint-blue: #809ad0ab;
+  --tint-warm: #df99747d;
+  --tint-mauve: #916f9980;
 }
 
 /* --------------------------------------------------------------------------
@@ -95,7 +95,7 @@ body::before {
     radial-gradient(52vmax 46vmax at 74% 73%, var(--tint-warm) 0%, rgba(140, 126, 104, 0) 70%),
     radial-gradient(48vmax 44vmax at 22% 85%, var(--tint-mauve) 0%, rgba(136, 152, 102, 0) 72%);
   transform: translate3d(0, 0, 0);
-  animation: glass-drift 70s ease-in-out infinite alternate;
+  animation: glass-drift 15s ease-in-out infinite alternate;
   will-change: transform;
 }
 
@@ -114,9 +114,9 @@ body::after {
 }
 
 @keyframes glass-drift {
-  0% { transform: translate3d(-1.2%, -.8%, 0) scale(1.02); }
-  50% { transform: translate3d(1.2%, .9%, 0) scale(1.05); }
-  100% { transform: translate3d(-.7%, 1.1%, 0) scale(1.03); }
+  0% { transform: translate3d(-6%, -5%, 0) rotate(-7deg) scale(1.08); }
+  50% { transform: translate3d(6%, 6%, 0) rotate(9deg) scale(1.1); }
+  100% { transform: translate3d(-5%, 5%, 0) rotate(-4deg) scale(1.06); }
 }
 
 ::selection {
@@ -1467,11 +1467,21 @@ footer strong {
 #navigation a svg { color: inherit; }
 #navigation a[aria-current] { background: transparent; box-shadow: none; color: #fff0dc; }
 #navigation a[aria-current]::before { display: none; }
-.nav-lens, #navigation a[aria-current]:not(:has(.nav-lens)) {
+@media (min-width: 761px) { #navigation { position: relative; } }
+.nav-lens {
+  pointer-events: none;
+  position: absolute;
+  top: 0;
+  left: 0;
+  width: var(--lens-w);
+  height: var(--lens-h);
+  transform: translate3d(var(--lens-x), var(--lens-y), 0);
+  transition: transform .36s var(--spring);
+  border-radius: 13px;
   background: linear-gradient(145deg,#ffe0c73d,#ffffff12);
   box-shadow: inset 0 1px 1px #ffffff42, inset 0 0 0 1px #ffffff14;
 }
-.nav-lens { position: absolute; inset: 0; z-index: -1; border-radius: inherit; }
+@media (max-width: 760px) { .nav-lens { border-radius: 28px; } }
 @media (max-width: 760px) {
   #navigation { border-radius: 34px; background: #1e222cbd; border-color: #ffffff30; }
   #navigation a { border-radius: 28px; }

@@ -160,14 +160,10 @@
 .map-children .map-card { padding: 10px 11px 10px 15px; border-radius: 13px; }
 .map-children .map-number { min-width: 30px; }
 
-/* Адаптивная сетка карты: 1 колонка на телефоне, 2–3 на широких экранах. */
-@container (min-width: 420px) {
-  .workout-map-list { grid-template-columns: repeat(2, minmax(0, 1fr)); }
-}
-@container (min-width: 720px) {
-  .workout-map-list { grid-template-columns: repeat(3, minmax(0, 1fr)); }
-  .map-group { grid-column: span 2; }
-  .map-children { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); align-items: start; }
+/* Keep the sequence vertical even when a repeat contains several rows. */
+@container (min-width: 480px) {
+  .map-children { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); }
+  .map-children > .map-group { grid-column: 1 / -1; }
 }
 
 /* ── WorkoutBar: пропорциональная полоса этапов ───────────────────── */

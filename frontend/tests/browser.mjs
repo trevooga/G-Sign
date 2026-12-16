@@ -176,32 +176,9 @@ async function touchTools(page) {
   };
 }
 
-/** Zoom controls: reset/zoom-out disabled on the full range, zoom-in changes the label, reset restores it. */
-async function assertZoomControls(section) {
-  const range = section.getByTestId('chart-range-label');
-  const zoomIn = section.getByTestId('chart-zoom-in');
-  const zoomOut = section.getByTestId('chart-zoom-out');
-  const reset = section.getByTestId('chart-zoom-reset');
-  await expect(range).toBeVisible();
-  const initial = (await range.innerText()).trim();
-  assert.ok(initial.length >= 3, 'chart range label is filled');
-  await expect(zoomIn).toBeEnabled();
-  await expect(zoomOut).toBeDisabled();
-  await expect(reset).toBeDisabled();
-  await zoomIn.click();
-  await expect.poll(async () => (await range.innerText()).trim()).not.toBe(initial);
-  const zoomed = (await range.innerText()).trim();
-  await expect(zoomOut).toBeEnabled();
-  await expect(reset).toBeEnabled();
-  await zoomOut.click();
-  await expect.poll(async () => (await range.innerText()).trim()).toBe(initial);
-  await expect(reset).toBeDisabled();
-  await zoomIn.click();
-  await expect.poll(async () => (await range.innerText()).trim()).toBe(zoomed);
-  await reset.click();
-  await expect.poll(async () => (await range.innerText()).trim()).toBe(initial);
-  await expect(reset).toBeDisabled();
-  return { initial, zoomed };
+async function assertGestureChart(section) {
+  await expect(section.getByTestId('chart-range-label')).toBeVisible();
+  await expect(section.locator('[data-testid^="chart-zoom-"], .chart-hint')).toHaveCount(0);
 }
 
 /** Press-and-hold inspection: a plain hover must stay quiet, pointerdown + move shows values, pointerup hides. */
@@ -263,7 +240,7 @@ try {
   browser = await chromium.launch({ executablePath: process.env.G_SIGN_CHROME });
 
   // ── Desktop: dark theme, overview, global FAB, widget tooltip, steps dialog ──
-  stage('desktop 1440×1100: тёмная тема, обзор, 7 виджетов, FAB-меню, диалог шагов');
+  stage('desktop 1440×1100: тёмная тема, обзор, 7 виджетов, FAB-меню, подсказка шагов');
   const desktop = await openPage(browser, { viewport: { width: 1440, height: 1100 }, reducedMotion: 'reduce' });
   await expect(desktop.locator('html')).toHaveAttribute('data-theme', 'dark');
   await assertDarkSurface(desktop.locator('html'), 'html canvas');
@@ -308,7 +285,7 @@ try {
   await stepsWidget.hover();
   await expect(widgetTooltip).toBeVisible();
   await expect(widgetTooltip).toContainText('Шаги сегодня');
-  await expect(widgetTooltip).toContainText('Открыть годовой тренд шагов');
+  await expect(widgetTooltip).not.toContainText('Открыть');
   // Leave the widget grid without hovering another tooltip trigger.
   const brandBox = await desktop.locator('.brand').boundingBox();
   await desktop.mouse.move(brandBox.x + 10, brandBox.y + 10, { steps: 20 });
@@ -321,44 +298,13 @@ try {
   await expect(stepsWidget).toBeFocused();
 
   await stepsWidget.click();
-  let stepsDialog = desktop.getByRole('dialog', { name: 'Шаги за год' });
-  await stepsDialog.waitFor();
-  await expect(stepsDialog.locator('[data-testid="timeline"] canvas').first()).toBeVisible();
-  await expect(globalFab).toBeHidden();
-  await assertSheetChrome(stepsDialog);
-  await assertNoSliders(stepsDialog, 'steps dialog');
-  assert.equal(await stepsDialog.getByTestId('chart-range').count(), 0, 'old chart range control is gone');
-  const stepsSection = stepsDialog.getByTestId('timeline-section').first();
-  await expect(stepsSection).toHaveAttribute('data-tone', 'dark');
-  await assertZoomControls(stepsSection);
-  await axe(desktop, 'overview steps dialog');
-  await capture(desktop, 'react-steps-dialog');
-  await assertPressOnlyChart(desktop, stepsDialog.getByTestId('timeline'), stepsDialog.getByTestId('chart-tooltip'), {
-    expectText: 'Шаги за год', label: 'steps yearly trend',
-  });
-
-  // Swipe DOWN on the heading closes the sheet and returns focus to the widget.
-  await swipeDown(desktop, stepsDialog, stepsDialog.locator('.dialog-heading h2'));
-  await expect(stepsDialog).toHaveCount(0);
-  await expect(stepsWidget).toBeFocused();
-  await expect(globalFab).toBeVisible();
-  // Overlay closes too.
-  await stepsWidget.click();
-  stepsDialog = desktop.getByRole('dialog', { name: 'Шаги за год' });
-  await stepsDialog.waitFor();
-  await desktop.locator('.overlay').click({ position: { x: 12, y: 12 } });
-  await expect(stepsDialog).toHaveCount(0);
-  await expect(stepsWidget).toBeFocused();
-  // Escape closes too.
-  await stepsWidget.click();
-  stepsDialog = desktop.getByRole('dialog', { name: 'Шаги за год' });
-  await stepsDialog.waitFor();
+  await expect(widgetTooltip).toBeVisible();
+  await expect(desktop.getByRole('dialog')).toHaveCount(0);
   await desktop.keyboard.press('Escape');
-  await expect(stepsDialog).toHaveCount(0);
-  await expect(stepsWidget).toBeFocused();
+  await expect(widgetTooltip).toHaveCount(0);
 
   // ── Desktop: sleep, zoomed timeline and weekly trend bars ─────────────────
-  stage('desktop: сон — гипнограмма, zoom кнопками, press-only trend-bars, без range');
+  stage('desktop: сон — гипнограмма, масштаб жестами, press-only trend-bars, без range');
   await nav(desktop, 'Сон').click();
   await expect(desktop.getByRole('heading', { name: 'Гипнограмма' })).toBeVisible();
   await expect(desktop.getByTestId('timeline').first().locator('canvas').first()).toBeVisible();
@@ -366,7 +312,7 @@ try {
   await expect(globalFab).toBeVisible();
   const sleepSections = desktop.getByTestId('timeline-section');
   await expect(sleepSections).toHaveCount(2);
-  await assertZoomControls(sleepSections.first());
+  await assertGestureChart(sleepSections.first());
   await axe(desktop, 'sleep');
   await capture(desktop, 'react-sleep-desktop');
   await button(desktop, 'Неделя').click();
@@ -374,7 +320,7 @@ try {
   await barSection.waitFor();
   await expect(desktop.getByRole('group', { name: 'Часы сна по дням' }).locator('canvas').first()).toBeVisible();
   await assertNoSliders(desktop, 'weekly sleep page');
-  await assertZoomControls(barSection);
+  await assertGestureChart(barSection);
   await assertPressOnlyChart(desktop, barSection.getByTestId('trend-bars'), barSection.getByTestId('chart-tooltip'), {
     expectText: 'Часы сна по дням', label: 'weekly sleep bars',
   });
@@ -516,7 +462,7 @@ try {
   await expect(activityDialog.locator('.activity-stage-note')).toBeVisible();
   await expect(activityDialog.locator('.activity-stages .g-sign-mark')).toHaveCount(0);
   await assertActivityOrder(activityDialog);
-  await assertZoomControls(activityDialog.getByTestId('timeline-section').first());
+  await assertGestureChart(activityDialog.getByTestId('timeline-section').first());
   await axe(desktop, 'unlinked activity dialog');
   await capture(desktop, 'react-activity-unlinked-desktop');
   // Mouse swipe DOWN on the chrome: dragging → armed → closed, focus returns to the row.
@@ -696,6 +642,10 @@ try {
   await expect(linkedRow).toBeFocused();
 
   // Completed plans are not in the list anymore; reopen one through its calendar day.
+  await expect(desktop.locator('.calendar-grid button')).toHaveCount(new Date(Date.UTC(+todayIso.slice(0,4), +todayIso.slice(5,7), 0)).getUTCDate());
+  await desktop.locator('.calendar-card').getByText('Год', { exact: true }).click();
+  await expect(desktop.locator('.year-grid button')).toHaveCount(12);
+  await desktop.locator('.year-grid button').nth(+todayIso.slice(5,7) - 1).click();
   const todayCell = desktop.locator('.calendar-grid button[aria-current="date"]');
   await expect(todayCell).toHaveCount(1);
   await todayCell.click();
@@ -769,6 +719,14 @@ try {
   await expect(mobile.locator('.add-workout-fab')).toBeVisible();
   await capture(mobile, 'react-overview-mobile');
 
+  for (const widget of await mobile.locator('[data-widget]').all()) {
+    await widget.tap();
+    await expect(mobile.locator('[role=tooltip].ui-tooltip')).toBeVisible();
+    await expect(mobile.getByRole('dialog')).toHaveCount(0);
+    await expect(nav(mobile, 'Обзор')).toHaveAttribute('aria-current', 'page');
+    await mobile.locator('h1').tap();
+    await expect(mobile.locator('[role=tooltip].ui-tooltip')).toHaveCount(0);
+  }
   const mobileMenu = mobile.locator('#navigation');
   await mobile.evaluate(() => window.scrollTo(0, 320));
   await expect(mobileMenu).toHaveClass(/nav-hidden/);
@@ -830,6 +788,14 @@ try {
   await expect(mobileHeatTip).toBeVisible();
   await expect(mobileHeatTip).toContainText(activeLabel.split(':')[0]);
   await expect(mobileHeatTip).toContainText('шагов');
+  const beforeInspect = await heatScroll.evaluate(node => node.scrollLeft);
+  await delay(220);
+  for (let i = 1; i <= 6; i++) {
+    await touch.move({ x: activeHeatBox.x + activeHeatBox.width / 2 - 10 * i, y: activeHeatBox.y + activeHeatBox.height / 2 });
+    await delay(30);
+  }
+  await expect(mobileHeatTip).not.toContainText(activeLabel.split(':')[0]);
+  assert.equal(await heatScroll.evaluate(node => node.scrollLeft), beforeInspect);
   await touch.up();
   await mobile.waitForTimeout(200);
   await mobile.evaluate(() => window.scrollTo(0, 0));
@@ -851,6 +817,22 @@ try {
   await expect(mobile.getByRole('heading', { name: 'Движение вперёд.' })).toBeVisible();
   await noHorizontalOverflow(mobile, 'mobile workouts');
   await expect(mobile.locator('.add-workout-fab')).toBeVisible();
+  const calendar = mobile.locator('.calendar-grid');
+  await calendar.evaluate(node => node.scrollIntoView({ block: 'center' }));
+  const monthInput = mobile.getByLabel('Месяц календаря');
+  const initialMonth = await monthInput.inputValue();
+  const gridBox = await calendar.boundingBox();
+  const gridY = gridBox.y + gridBox.height / 2;
+  await touch.down({ x: 275, y: gridY });
+  for (let i = 1; i <= 8; i++) {
+    await touch.move({ x: 275 - i * 19, y: gridY });
+    await delay(22);
+  }
+  await touch.up();
+  await expect(monthInput).not.toHaveValue(initialMonth);
+  await expect(mobile.getByRole('dialog')).toHaveCount(0);
+  await mobile.getByLabel('Предыдущий период').click();
+  await expect(monthInput).toHaveValue(initialMonth);
   await button(mobile, 'История тренировок').click();
   const mobileRow = mobile.locator('.activity-card').filter({ hasText: 'Утренний бег' }).first();
   await mobileRow.waitFor();
@@ -871,7 +853,7 @@ try {
   const mobileRange = mobileSection.getByTestId('chart-range-label');
   const mobileReset = mobileSection.getByTestId('chart-zoom-reset');
   const mobileInitialRange = (await mobileRange.innerText()).trim();
-  await expect(mobileReset).toBeDisabled();
+  await expect(mobileReset).toHaveCount(0);
   await mobilePlot.scrollIntoViewIfNeeded();
   await mobile.waitForTimeout(300);
   const mobilePlotBox = await mobilePlot.boundingBox();
@@ -885,13 +867,16 @@ try {
   await touch.move({ x: pinchX - 100, y: pinchY }, { x: pinchX + 100, y: pinchY });
   await delay(180);
   await expect.poll(async () => (await mobileRange.innerText()).trim()).not.toBe(mobileInitialRange);
-  await expect(mobileReset).toBeEnabled();
   await touch.up();
   await mobile.waitForTimeout(350);
   assert.equal(await mobileSection.getByTestId('chart-tooltip').getAttribute('aria-hidden'), 'true', 'pinch does not leave a tooltip open');
-  await mobileReset.click();
+  await touch.down({ x: pinchX - 100, y: pinchY }, { x: pinchX + 100, y: pinchY });
+  await delay(100);
+  await touch.move({ x: pinchX - 18, y: pinchY }, { x: pinchX + 18, y: pinchY });
+  await delay(120);
+  await touch.up();
   await expect.poll(async () => (await mobileRange.innerText()).trim()).toBe(mobileInitialRange);
-  await expect(mobileReset).toBeDisabled();
+  await expect(mobileReset).toHaveCount(0);
 
   // Touch swipe DOWN on the chrome: dragging → armed → closed, focus returns to the row.
   const mobileChromeBox = await mobileWorkout.locator('.sheet-chrome').boundingBox();
@@ -988,7 +973,7 @@ try {
 
   assert.deepEqual(failures, [], 'Browser console, page and network errors');
   console.log(`\n✓ G-Sign React UI: все браузерные проверки пройдены (${stages.length} сценариев).`);
-  console.log('  Покрыто: тёмная тема, Telegram bridge, обзор/виджеты/tooltip, zoom кнопками + press-only графики, свайп модалок вниз (mouse/touch, armed, heading/chrome), overlay/Escape/фокус, вложенные Confirm, FAB-меню и создание плана, sport-tinted карточки/эмодзи, G-Sign-метка и 12 этапов, свёрнутая карта плана и actions FAB, FIT/completion/удаление, heatmap, coaching, настройки и Garmin MFA, mobile pinch/touch-сценарии.');
+  console.log('  Покрыто: тёмная тема, Telegram bridge, обзор/виджеты/tooltip, масштаб жестами + press-only графики, свайп модалок вниз (mouse/touch, armed, heading/chrome), overlay/Escape/фокус, вложенные Confirm, FAB-меню и создание плана, sport-tinted карточки/эмодзи, G-Sign-метка и 12 этапов, свёрнутая карта плана и actions FAB, FIT/completion/удаление, heatmap, coaching, настройки и Garmin MFA, mobile pinch/touch-сценарии.');
   console.log('  axe-core (wcag2a/wcag2aa/wcag21a/wcag21aa): 0 нарушений, в т.ч. с открытыми FAB/actions меню и PlanDialog/ActivityDialog; ошибок консоли/сети: 0.');
   console.log(`  Скриншоты: ${screenshots ?? 'выключены (G_SIGN_SCREENSHOTS не задан)'}.`);
 } catch (error) {

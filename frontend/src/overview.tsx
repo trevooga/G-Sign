@@ -2,14 +2,12 @@ import { useEffect, useId, useMemo, useRef, useState, type ReactNode } from 'rea
 import * as Tooltip from '@radix-ui/react-tooltip';
 import { motion, useReducedMotion } from 'motion/react';
 import {
-  Activity as Pulse, ArrowRight, ArrowUpRight, BatteryCharging, CalendarPlus, Clock, Flame, Footprints,
+  Activity as Pulse, ArrowRight, BatteryCharging, CalendarPlus, Clock, Flame, Footprints,
   HeartPulse, MoonStar, Sparkles, Timer,
 } from 'lucide-react';
-import { api, type Dashboard, type Day, type Detail, type Plan, type ProfileStats } from './api';
-import { sportKey, sportNames, type OpenActivity } from './activity';
-import { DetailContent, trendDetail } from './charts';
+import type { Dashboard, Day, Plan } from './api';
+import { sportKey, sportNames } from './activity';
 import { dateText, fmt, hours, shiftDate } from './format';
-import { Modal, Result } from './ui';
 
 const STEP_GOAL = 10_000;
 
@@ -44,7 +42,6 @@ type Tip = {
   value: string;
   note: string;
   avg?: string;
-  cta: string;
   color: string;
   phases?: { label: string; value: string; color: string }[];
 };
@@ -237,16 +234,17 @@ function SleepBar({ day }: { day?: Day }) {
   );
 }
 
-function Widget({ id, title, icon, featured = false, index, ariaLabel, value, onClick, tip, children }: {
+function Widget({ id, title, icon, featured = false, index, ariaLabel, value, tip, children }: {
   id: string; title: string; icon: ReactNode; featured?: boolean; index: number; ariaLabel: string;
-  value: string | number | null; onClick: () => void; tip: Tip; children: ReactNode;
+  value: string | number | null; tip: Tip; children: ReactNode;
 }) {
+  const [open, setOpen] = useState(false);
   return (
-    <Tooltip.Root>
+    <Tooltip.Root open={open} onOpenChange={setOpen}>
       <Tooltip.Trigger asChild>
         <button type="button" className={`widget widget-${id}${featured ? ' widget-featured' : ''}`}
           style={{ animationDelay: `${80 + index * 55}ms` }} data-widget={id} data-value={value ?? ''}
-          aria-description={ariaLabel} onClick={onClick}>
+          aria-description={ariaLabel} onClick={event => { event.preventDefault(); setOpen(true); }}>
           <span className="widget-head">
             <span className="widget-icon" aria-hidden="true">{icon}</span>
             <span className="widget-title">{title}</span>
@@ -275,7 +273,6 @@ function Widget({ id, title, icon, featured = false, index, ariaLabel, value, on
             </span>
           )}
           {tip.avg && <span className="ui-tooltip-avg">{tip.avg}</span>}
-          <span className="ui-tooltip-cta">{tip.cta}<ArrowUpRight size={14} aria-hidden="true" /></span>
           <Tooltip.Arrow className="ui-tooltip-arrow" width={14} height={8} />
         </Tooltip.Content>
       </Tooltip.Portal>
@@ -283,12 +280,10 @@ function Widget({ id, title, icon, featured = false, index, ariaLabel, value, on
   );
 }
 
-export function Overview({ data, onSleep, onWorkouts, openPlan, light }: {
-  data: Dashboard; onSleep: () => void; onWorkouts: () => void; openActivity: OpenActivity; openPlan: (p: Plan) => void;
-  light: boolean; revision: number;
+export function Overview({ data, onWorkouts, openPlan }: {
+  data: Dashboard; onWorkouts: () => void; openPlan: (p: Plan) => void;
 }) {
   const reduced = useReducedMotion();
-  const [detail, setDetail] = useState<{ title: string; load: (signal: AbortSignal) => Promise<Detail> }>();
 
   const days = useMemo(() => [...(data.days ?? [])].filter(day => day?.date).sort((a, b) => a.date.localeCompare(b.date)), [data.days]);
   const today = data.today ?? days.find(day => day.date === data.today_date);
@@ -331,21 +326,6 @@ export function Overview({ data, onSleep, onWorkouts, openPlan, light }: {
   const avgHrv = average(hrvSeries);
   const historyLabel = daysWord(days.length);
 
-  const trend = (key: Exclude<keyof Day, 'date'>, title: string, unit: string, yearly = false) => setDetail({
-    title,
-    load: async signal => {
-      const history = yearly ? await api<ProfileStats>('profile', 'GET', undefined, signal) : await api<Dashboard>('dashboard?days=30', 'GET', undefined, signal);
-      const start = 'year' in history ? `${history.year}-01-01` : shiftDate(history.today_date, -29);
-      return trendDetail(title, start, yearly ? 366 : 29, {
-        id: key, name: title, unit, color: '',
-        points: (history.days ?? []).flatMap(day => {
-          const value = day[key];
-          return value == null ? [] : [{ x: (Date.parse(day.date) - Date.parse(start)) / 1000, y: value }];
-        }),
-      });
-    },
-  });
-
   const upcoming = useMemo(() => {
     const firstDay = [...(data.upcoming_plans ?? [])]
       .filter(plan => !plan.completed && plan.date >= data.today_date)
@@ -363,10 +343,10 @@ export function Overview({ data, onSleep, onWorkouts, openPlan, light }: {
           <h2 id="overview-widgets-title" className="ov-sr">Показатели дня</h2>
 
           <Widget id="steps" title="Шаги сегодня" icon={<Footprints size={17} />} featured index={0}
-            ariaLabel={`Шаги сегодня: ${stepsText}${stepsPct == null ? '' : `, ${stepsPct}% от цели 10 000 шагов`}. Открыть годовой тренд шагов.`}
-            value={today?.steps ?? null} onClick={() => trend('steps', 'Шаги за год', 'шагов', true)}
+            ariaLabel={`Шаги сегодня: ${stepsText}${stepsPct == null ? '' : `, ${stepsPct}% от цели 10 000 шагов`}.`}
+            value={today?.steps ?? null}
             tip={{
-              color: TONES.steps, cta: 'Открыть годовой тренд шагов',
+              color: TONES.steps,
               date: `Сегодня · ${fullDate(data.today_date)}`,
               value: today?.steps == null ? 'Нет данных' : `${fmt(today.steps)} ${stepsWord(today.steps)}`,
               note: stepsPct == null ? 'Данные о шагах за сегодня ещё не поступили.' : `${stepsPct}% от цели 10 000 шагов.`,
@@ -391,10 +371,10 @@ export function Overview({ data, onSleep, onWorkouts, openPlan, light }: {
           </Widget>
 
           <Widget id="sleep" title="Последний сон" icon={<MoonStar size={17} />} index={1}
-            ariaLabel={`Последний сон: ${sleepText}${sleepScore == null ? '' : `, оценка сна ${fmt(sleepScore)} из 100`}. Открыть подробности сна.`}
-            value={sleepSeconds} onClick={onSleep}
+            ariaLabel={`Последний сон: ${sleepText}${sleepScore == null ? '' : `, оценка сна ${fmt(sleepScore)} из 100`}.`}
+            value={sleepSeconds}
             tip={{
-              color: TONES.sleep, cta: 'Открыть подробности сна',
+              color: TONES.sleep,
               date: night ? `Ночь · ${fullDate(night.date)}` : 'Нет данных',
               value: sleepSeconds == null ? 'Нет данных' : hours(sleepSeconds),
               note: sleepScore == null ? 'Оценка сна пока недоступна.' : `Оценка сна ${fmt(sleepScore)} из 100.`,
@@ -407,10 +387,10 @@ export function Overview({ data, onSleep, onWorkouts, openPlan, light }: {
           </Widget>
 
           <Widget id="battery" title="Body Battery" icon={<BatteryCharging size={17} />} index={2}
-            ariaLabel={`Body Battery: ${today?.body_battery == null ? 'нет данных' : `${fmt(today.body_battery)} из 100`}. Открыть тренд за 30 дней.`}
-            value={today?.body_battery ?? null} onClick={() => trend('body_battery', 'Body Battery', '/ 100')}
+            ariaLabel={`Body Battery: ${today?.body_battery == null ? 'нет данных' : `${fmt(today.body_battery)} из 100`}.`}
+            value={today?.body_battery ?? null}
             tip={{
-              color: TONES.battery, cta: 'Открыть тренд за 30 дней',
+              color: TONES.battery,
               date: `Сегодня · ${fullDate(data.today_date)}`,
               value: today?.body_battery == null ? 'Нет данных' : `${fmt(today.body_battery)} из 100`,
               note: 'Заряд восстановления: 0 — истощение, 100 — полный заряд.',
@@ -429,10 +409,10 @@ export function Overview({ data, onSleep, onWorkouts, openPlan, light }: {
           </Widget>
 
           <Widget id="average-hr" title="Средняя ЧСС" icon={<HeartPulse size={17} />} index={3}
-            ariaLabel={`Средняя ЧСС: ${today?.average_hr == null ? 'нет данных' : `${fmt(today.average_hr)} уд/мин`}. Открыть тренд за 30 дней.`}
-            value={today?.average_hr ?? null} onClick={() => trend('average_hr', 'Средняя ЧСС', 'уд/мин')}
+            ariaLabel={`Средняя ЧСС: ${today?.average_hr == null ? 'нет данных' : `${fmt(today.average_hr)} уд/мин`}.`}
+            value={today?.average_hr ?? null}
             tip={{
-              color: TONES.averageHr, cta: 'Открыть тренд за 30 дней',
+              color: TONES.averageHr,
               date: `Сегодня · ${fullDate(data.today_date)}`,
               value: today?.average_hr == null ? 'Нет данных' : `${fmt(today.average_hr)} уд/мин`,
               note: 'Средняя частота пульса за день по измерениям Garmin.',
@@ -444,10 +424,10 @@ export function Overview({ data, onSleep, onWorkouts, openPlan, light }: {
           </Widget>
 
           <Widget id="resting-hr" title="ЧСС в покое" icon={<Pulse size={17} />} index={4}
-            ariaLabel={`ЧСС в покое: ${today?.resting_hr == null ? 'нет данных' : `${fmt(today.resting_hr)} уд/мин`}. Открыть тренд за 30 дней.`}
-            value={today?.resting_hr ?? null} onClick={() => trend('resting_hr', 'ЧСС в покое', 'уд/мин')}
+            ariaLabel={`ЧСС в покое: ${today?.resting_hr == null ? 'нет данных' : `${fmt(today.resting_hr)} уд/мин`}.`}
+            value={today?.resting_hr ?? null}
             tip={{
-              color: TONES.restingHr, cta: 'Открыть тренд за 30 дней',
+              color: TONES.restingHr,
               date: `Сегодня · ${fullDate(data.today_date)}`,
               value: today?.resting_hr == null ? 'Нет данных' : `${fmt(today.resting_hr)} уд/мин`,
               note: 'Пульс в покое — базовый показатель восстановления.',
@@ -459,10 +439,10 @@ export function Overview({ data, onSleep, onWorkouts, openPlan, light }: {
           </Widget>
 
           <Widget id="calories" title="Калории" icon={<Flame size={17} />} index={5}
-            ariaLabel={`Калории: ${today?.calories == null ? 'нет данных' : `${fmt(today.calories)} ккал`}. Открыть тренд за 30 дней.`}
-            value={today?.calories ?? null} onClick={() => trend('calories', 'Калории', 'ккал')}
+            ariaLabel={`Калории: ${today?.calories == null ? 'нет данных' : `${fmt(today.calories)} ккал`}.`}
+            value={today?.calories ?? null}
             tip={{
-              color: TONES.calories, cta: 'Открыть тренд за 30 дней',
+              color: TONES.calories,
               date: `Сегодня · ${fullDate(data.today_date)}`,
               value: today?.calories == null ? 'Нет данных' : `${fmt(today.calories)} ккал`,
               note: 'Расход энергии за сегодня по данным Garmin.',
@@ -483,10 +463,10 @@ export function Overview({ data, onSleep, onWorkouts, openPlan, light }: {
           </Widget>
 
           <Widget id="hrv" title="Ночной HRV" icon={<Pulse size={17} />} index={6}
-            ariaLabel={`Ночной HRV: ${hrvValue == null ? 'нет данных' : `${fmt(hrvValue)} мс`}. Открыть тренд HRV за 30 дней.`}
-            value={hrvValue} onClick={() => trend('hrv', 'Ночной HRV', 'мс')}
+            ariaLabel={`Ночной HRV: ${hrvValue == null ? 'нет данных' : `${fmt(hrvValue)} мс`}.`}
+            value={hrvValue}
             tip={{
-              color: TONES.hrv, cta: 'Открыть тренд HRV за 30 дней',
+              color: TONES.hrv,
               date: `Ночь · ${fullDate(hrvDate)}`,
               value: hrvValue == null ? 'Нет данных' : `${fmt(hrvValue)} мс`,
               note: 'Вариабельность сердечного ритма ночью — показатель восстановления.',
@@ -566,24 +546,6 @@ export function Overview({ data, onSleep, onWorkouts, openPlan, light }: {
         </motion.section>
       </Tooltip.Provider>
 
-      {detail && <MetricDialog {...detail} timezone={data.settings.timezone} light={light} close={() => setDetail(undefined)} />}
     </div>
   );
-}
-
-function MetricDialog({ title, load, timezone, light, close }: {
-  title: string; load: (signal: AbortSignal) => Promise<Detail>; timezone: string; light: boolean; close: () => void;
-}) {
-  const [data, setData] = useState<Detail>();
-  const [error, setError] = useState('');
-  const [attempt, setAttempt] = useState(0);
-  useEffect(() => {
-    const controller = new AbortController();
-    load(controller.signal).then(result => { if (!controller.signal.aborted) setData(result); })
-      .catch(reason => { if (!controller.signal.aborted) setError(reason.message); });
-    return () => controller.abort();
-  }, [load, attempt]);
-  return <Modal title={title} close={close} wide>
-    <Result query={{ data, error, reload: () => { setError(''); setAttempt(n => n + 1); } }}>{value => <DetailContent detail={value} {...{ timezone, light }} />}</Result>
-  </Modal>;
 }

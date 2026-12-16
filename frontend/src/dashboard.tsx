@@ -10,32 +10,37 @@ import { Heatmap } from './heatmap';
 
 const weekdays = ['Пн', 'Вт', 'Ср', 'Чт', 'Пт', 'Сб', 'Вс'];
 const weekday = (date: string) => (new Date(`${date}T12:00:00Z`).getUTCDay() + 6) % 7;
-export function Calendar({ today, revision, openActivity, openPlan }: { today: string; revision: number; openActivity: OpenActivity; openPlan: (plan: Plan) => void }) {
+export type CalendarData = { plans: Plan[] | null; activities: Activity[] | null };
+export const calendarPath = (year: number) => `calendar?from=${year}-01-01&to=${year}-12-31`;
+
+export function Calendar({ today, revision, openActivity, openPlan, current }: {
+  current: ReturnType<typeof useResource<CalendarData>>; today: string; revision: number; openActivity: OpenActivity; openPlan: (plan: Plan) => void }) {
   const [{ anchor, direction }, updateAnchor] = useState({ anchor: today, direction: 1 });
   function setAnchor(next: string) {
     updateAnchor({ anchor: next, direction: next < anchor ? -1 : 1 });
   }
-  const [monthly, setMonthly] = useState(false);
+  const [monthly, setMonthly] = useState(true);
   const [selected, setSelected] = useState<string>();
   const reduced = useReducedMotion();
-  const touch = useRef<{ x: number; y: number } | null>(null);
   const ignoreClick = useRef(0);
   const [year, month] = anchor.split('-').map(Number);
-  const first = monthly ? `${anchor.slice(0, 7)}-01` : shiftDate(anchor, -weekday(anchor));
-  const count = monthly ? new Date(Date.UTC(year, month, 0)).getUTCDate() : 7;
-  const last = shiftDate(first, count - 1);
-  const query = useResource<{ plans: Plan[] | null; activities: Activity[] | null }>(`calendar?from=${first}&to=${last}`, revision);
+  const first = `${anchor.slice(0, 7)}-01`;
+  const count = new Date(Date.UTC(year, month, 0)).getUTCDate();
+  const thisYear = year === Number(today.slice(0, 4));
+  const other = useResource<CalendarData>(thisYear ? undefined : calendarPath(year), revision);
+  const query = thisYear ? current : other;
   function move(delta: number) {
-    setAnchor(monthly ? isoDate(new Date(Date.UTC(year, month - 1 + delta, 1))) : shiftDate(anchor, delta * 7));
+    setAnchor(isoDate(new Date(Date.UTC(year, month - 1 + delta * (monthly ? 1 : 12), 1))));
   }
   return <Card title="Календарь движения" className="calendar-card">
     <div className="calendar-controls stack">
-      <div className="chips"><Button aria-pressed={!monthly} onClick={() => setMonthly(false)}>Неделя</Button>
+      <div className="chips">
         <Button aria-pressed={monthly} onClick={() => setMonthly(true)}>Месяц</Button>
+        <Button aria-pressed={!monthly} onClick={() => setMonthly(false)}>Год</Button>
         <Button onClick={() => setAnchor(today)}>Сегодня</Button></div>
       <div className="split"><Button className="icon-button" aria-label="Предыдущий период" onClick={() => move(-1)}><ChevronLeft size={18} /></Button>
         {monthly ? <input aria-label="Месяц календаря" type="month" value={anchor.slice(0, 7)} onChange={e => { if (e.target.value) setAnchor(`${e.target.value}-01`); }} />
-          : <strong className="text-sm">{dateText(first)} — {dateText(last)}</strong>}
+          : <strong className="text-sm">{year}</strong>}
         <Button className="icon-button" aria-label="Следующий период" onClick={() => move(1)}><ChevronRight size={18} /></Button></div>
     </div>
     <Result query={query}>{value => {
@@ -45,15 +50,26 @@ export function Calendar({ today, revision, openActivity, openPlan }: { today: s
       const dayPlans = plans.filter(p => p.date === selected);
       const dayActivities = activities.filter(a => a.date === selected);
       return <>
-        <motion.div key={first + count} className="calendar-grid" initial={reduced ? false : { opacity: 0, x: direction * 26 }} animate={{ opacity: 1, x: 0 }} transition={{ duration: .32, ease: [.2, .75, .25, 1] }}
-          onTouchStart={e => { touch.current = e.touches.length === 1 ? { x: e.touches[0].clientX, y: e.touches[0].clientY } : null; }}
-          onTouchEnd={e => {
-            if (!touch.current) return;
-            const dx = e.changedTouches[0].clientX - touch.current.x;
-            const dy = e.changedTouches[0].clientY - touch.current.y;
-            touch.current = null;
-            if (Math.abs(dx) >= 45 && Math.abs(dx) > Math.abs(dy) * 1.3) { ignoreClick.current = Date.now() + 350; move(dx < 0 ? 1 : -1); }
+        <motion.div key={monthly ? first : year} className={monthly ? 'calendar-grid' : 'year-grid'} initial={reduced ? false : { opacity: 0, x: direction * 18 }} animate={{ opacity: 1, x: 0 }} transition={{ duration: .22, ease: [.2, .75, .25, 1] }}
+          drag="x" dragMomentum={false} dragConstraints={{ left: 0, right: 0 }}
+          dragElastic={reduced ? 0 : .32}
+          onDragEnd={(_, { offset: { x, y } }) => {
+            if (Math.abs(x) < 45 || Math.abs(x) <= Math.abs(y) * 1.3) return;
+            ignoreClick.current = Date.now() + 250;
+            move(x < 0 ? 1 : -1);
           }}>
+          {!monthly ? Array.from({ length: 12 }, (_, i) => {
+            const start = isoDate(new Date(Date.UTC(year, i, 1)));
+            const inMonth = (entry: Plan | Activity) => entry.date.startsWith(start.slice(0, 7));
+            const total = plans.filter(inMonth).length + activities.filter(inMonth).length;
+            return <Button key={start} onClick={() => {
+              if (Date.now() < ignoreClick.current) return;
+              setAnchor(start);
+              setMonthly(true);
+            }}>
+              {dateText(start, { month: 'long' })}<small>{total || '—'}</small>
+            </Button>;
+          }) : <>
           {weekdays.map(name => <span className="muted text-xs" key={name}>{name}</span>)}
           {Array.from({ length: weekday(first) }, (_, i) => <span key={`gap-${i}`} />)}
           {Array.from({ length: count }, (_, i) => {
@@ -72,6 +88,7 @@ export function Calendar({ today, revision, openActivity, openPlan }: { today: s
               )}</span>}
             </Button>;
           })}
+          </>}
         </motion.div>
         {selected && <Modal title={dateText(selected)} close={() => setSelected(undefined)}>
           {!dayPlans.length && !dayActivities.length && <Empty>В этот день нет тренировок.</Empty>}

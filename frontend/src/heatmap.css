@@ -276,13 +276,6 @@
   cursor: pointer;
 }
 
-.heat-card button.heat-square.is-today {
-  position: relative;
-  z-index: 1;
-  outline: 2px solid var(--heat-today);
-  outline-offset: 1px;
-}
-
 @media (hover: hover) {
   .heat-card button.heat-square:hover {
     border-color: var(--heat-outline);
