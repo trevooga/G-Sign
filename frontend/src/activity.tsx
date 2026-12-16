@@ -28,9 +28,9 @@ export function Sport({ type, kind }: { type?: string; kind?: string }) {
   return <span className={`sport sport-${key}`}><Icon size={15} aria-hidden />{kind === 'race' ? 'Соревнование' : sportNames[key]}</span>;
 }
 
-export function ActivityRow({ activity, onOpen, detail, gSign = false }: { activity: Activity; onOpen: () => void; detail?: string; gSign?: boolean }) {
+export function ActivityRow({ activity, onOpen, detail, gSign = false, index = 0 }: { index?: number; activity: Activity; onOpen: () => void; detail?: string; gSign?: boolean }) {
   const key = sportKey(activity.type);
-  return <button type="button" className="activity-card" data-sport={key} onClick={onOpen}>
+  return <button type="button" className="activity-card" style={{ animationDelay: `${index * 55}ms` }} data-sport={key} onClick={onOpen}>
     <span className="activity-emoji" aria-hidden="true">{sportEmoji(activity.type)}</span>
     <span className="activity-main">
       <span className="activity-title-line"><strong>{activity.name || activity.type || 'Тренировка'}</strong>
@@ -55,8 +55,8 @@ export function ActivityHistory({ openActivity, revision, plans = [] }: { openAc
       const entries = result ?? [];
       const total = Math.ceil(entries.length / 10);
       const current = Math.min(page, Math.max(0, total - 1));
-      return entries.length ? <><div className="activity-list">{entries.slice(current * 10, current * 10 + 10).map(a =>
-        <ActivityRow key={a.id} activity={a} gSign={plans.some(plan => plan.completed_activity_id === a.id)}
+      return entries.length ? <><div className="activity-list">{entries.slice(current * 10, current * 10 + 10).map((a, index) =>
+        <ActivityRow index={index} key={a.id} activity={a} gSign={plans.some(plan => plan.completed_activity_id === a.id)}
           onOpen={() => openActivity(a)} />)}</div>
         <Pager page={current} total={total} onChange={setPage} /></> : <Empty>За этот период записанных тренировок нет.</Empty>;
     }}</Result>

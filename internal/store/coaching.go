@@ -18,6 +18,13 @@ func (s *Store) initCoaching() error {
  CREATE TABLE IF NOT EXISTS feedback(owner_id INTEGER NOT NULL,activity_id TEXT NOT NULL,data BLOB NOT NULL,PRIMARY KEY(owner_id,activity_id));
  CREATE TABLE IF NOT EXISTS assignment_imports(assignment_id INTEGER PRIMARY KEY,plan_id INTEGER NOT NULL);
  CREATE TABLE IF NOT EXISTS assignment_changes(assignment_id INTEGER PRIMARY KEY,kind TEXT NOT NULL,changed_at TEXT NOT NULL);
+ CREATE TABLE IF NOT EXISTS assignment_notices(assignment_id INTEGER PRIMARY KEY REFERENCES assignments(id) ON DELETE CASCADE, attempts INTEGER NOT NULL DEFAULT 0, retry_at INTEGER NOT NULL DEFAULT 0);
+ CREATE TRIGGER IF NOT EXISTS notify_coach_offer AFTER INSERT ON assignments
+ WHEN NEW.status='pending' AND EXISTS(SELECT 1 FROM relationships WHERE id=NEW.relation_id AND coach_id=NEW.sender_id AND status='active')
+ BEGIN INSERT INTO assignment_notices(assignment_id) VALUES(NEW.id); END;
+ CREATE TRIGGER IF NOT EXISTS cancel_coach_notice AFTER UPDATE OF status ON assignments
+ WHEN NEW.status<>'pending'
+ BEGIN DELETE FROM assignment_notices WHERE assignment_id=NEW.id; END;
  CREATE TABLE IF NOT EXISTS assignment_delivery(assignment_id INTEGER PRIMARY KEY REFERENCES assignments(id),queued_at TEXT NOT NULL DEFAULT '',error TEXT NOT NULL DEFAULT '');`)
 	return e
 }
@@ -300,14 +307,28 @@ func (s *Store) EndorseProposal(item model.Assignment, coach int64) (int64, erro
 	return id, tx.Commit()
 }
 
-func (s *Store) AssignPlan(id, pid int64) error {
-	_, e := s.db.Exec("UPDATE assignments SET plan_id=?,status='assigned' WHERE id=? AND status IN ('pending','accepted','assigned')", pid, id)
-	return e
+// Both direct offers and endorsed changes enter this queue in the same
+// transaction as the assignment. A decision or revocation removes the notice.
+func (s *Store) NextAssignmentNotice() (id, athlete int64, err error) {
+	err = s.db.QueryRow(`SELECT a.id,r.athlete_id FROM assignment_notices n
+ JOIN assignments a ON a.id=n.assignment_id JOIN relationships r ON r.id=a.relation_id
+ WHERE a.status='pending' AND r.status='active' AND a.sender_id=r.coach_id AND n.retry_at<=?
+ ORDER BY n.retry_at,a.id LIMIT 1`, time.Now().Unix()).Scan(&id, &athlete)
+	if errors.Is(err, sql.ErrNoRows) {
+		err = nil
+	}
+	return
 }
-func (s *Store) RecordAssignmentDelivery(id int64, queuedAt, message string) error {
-	_, e := s.db.Exec(`INSERT INTO assignment_delivery(assignment_id,queued_at,error) VALUES(?,?,?) ON CONFLICT(assignment_id) DO UPDATE SET queued_at=CASE WHEN excluded.queued_at<>'' THEN excluded.queued_at ELSE assignment_delivery.queued_at END,error=excluded.error`, id, queuedAt, message)
-	return e
+
+func (s *Store) FinishAssignmentNotice(id int64, sent bool) error {
+	if sent {
+		_, err := s.db.Exec("DELETE FROM assignment_notices WHERE assignment_id=?", id)
+		return err
+	}
+	_, err := s.db.Exec("UPDATE assignment_notices SET retry_at=?+min(3600,30*(1<<min(attempts,7))), attempts=attempts+1 WHERE assignment_id=?", time.Now().Unix(), id)
+	return err
 }
+
 func (s *Store) AssignmentDelivery(id int64) (model.AssignmentDelivery, error) {
 	var d model.AssignmentDelivery
 	e := s.db.QueryRow("SELECT queued_at,error FROM assignment_delivery WHERE assignment_id=?", id).Scan(&d.QueuedAt, &d.Error)
@@ -331,55 +352,4 @@ func (s *Store) AssignmentChange(id int64) (string, string, error) {
 		e = nil
 	}
 	return kind, at, e
-}
-
-// Restore is only called by an explicit coach action, never by reads or sync.
-// A deleted plan is recreated; another assignment's replacement is not overwritten.
-func (s *Store) RestoreAssignment(id int64, p model.Plan) (int64, error) {
-	tx, e := s.db.Begin()
-	if e != nil {
-		return 0, e
-	}
-	defer tx.Rollback()
-	var pid int64
-	e = tx.QueryRow("SELECT plan_id FROM assignment_imports WHERE assignment_id=?", id).Scan(&pid)
-	if e != nil && !errors.Is(e, sql.ErrNoRows) {
-		return 0, e
-	}
-	if pid > 0 {
-		old, e := planInTx(tx, pid)
-		if e != nil && !errors.Is(e, sql.ErrNoRows) {
-			return 0, e
-		}
-		if e == nil && old.AssignmentID == id {
-			if old.Completed {
-				return 0, errors.New("Тренировка уже выполнена. Создайте новое назначение")
-			}
-		} else {
-			pid = 0
-		}
-	}
-	p.ID = 0
-	p.Completed = false
-	p.CompletedActivityID = ""
-	b, e := json.Marshal(p)
-	if e != nil {
-		return 0, e
-	}
-	if pid > 0 {
-		_, e = tx.Exec("UPDATE plans SET date=?,title=?,minutes=?,notes=?,details=? WHERE id=?", p.Date, p.Title, p.Minutes, p.Notes, b, pid)
-	} else {
-		var r sql.Result
-		r, e = tx.Exec("INSERT INTO plans(date,title,minutes,notes,details) VALUES(?,?,?,?,?)", p.Date, p.Title, p.Minutes, p.Notes, b)
-		if e == nil {
-			pid, e = r.LastInsertId()
-		}
-	}
-	if e != nil {
-		return 0, e
-	}
-	if _, e = tx.Exec("INSERT INTO assignment_imports(assignment_id,plan_id) VALUES(?,?) ON CONFLICT(assignment_id) DO UPDATE SET plan_id=excluded.plan_id", id, pid); e != nil {
-		return 0, e
-	}
-	return pid, tx.Commit()
 }

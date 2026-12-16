@@ -39,7 +39,8 @@ type Page = keyof typeof pages;
 const navPages = (Object.keys(pages) as Page[]).filter(page => page !== 'settings');
 const readPage = (): Page => {
   const hash = window.location.hash.slice(1);
-  return Object.hasOwn(pages, hash) ? hash as Page : 'overview';
+  if (Object.hasOwn(pages, hash)) return hash as Page;
+  return new URLSearchParams(window.location.search).get('section') === 'coaching' ? 'coaching' : 'overview';
 };
 
 function useTelegramTheme() {
@@ -282,6 +283,8 @@ function App() {
   const settings = () => navigate('settings');
   const workouts = () => navigate('workouts');
   const heading = pages[page];
+  const slide = page === 'settings' || previousPage.current === 'settings' ? 0
+    : Math.sign(navPages.indexOf(page) - navPages.indexOf(previousPage.current));
   return <>
     <a className="skip-link" href="#main" onClick={event => { event.preventDefault(); main.current?.focus(); }}>К содержанию</a>
     <div className="shell">
@@ -321,8 +324,8 @@ function App() {
         {pollError && <p role="alert" className="error">{pollError}</p>}
         <Result query={dashboard}>{value => {
           const current = { ...value, status: activeStatus ?? value.status };
-          return <motion.div key={page} className="stack page-content" initial={reduced ? false : { opacity: 0, y: 16 }}
-            animate={{ opacity: 1, y: 0 }} transition={{ duration: .36, ease: [0.2, 0.7, 0.2, 1] }}>
+          return <motion.div key={page} className="stack page-content" initial={reduced ? false : { opacity: 0, x: slide * 42, y: slide ? 0 : 12 }}
+            animate={{ opacity: 1, x: 0, y: 0 }} transition={{ duration: .36, ease: [0.2, 0.7, 0.2, 1] }}>
             {page === 'overview' && <Overview data={current} openPlan={openPlan} onWorkouts={workouts} />}
             {page === 'sleep' && <SleepPage data={period === 1 ? current : {
               ...current, summary: period === 30 ? current.summary : detail.data?.summary ?? { ...current.summary, sleep_seconds: null, hrv: null },

@@ -137,7 +137,7 @@ func TestCoachOfferIsValidatedAndDeliveredOnlyThroughAthleteSession(t *testing.T
 	}
 }
 
-func TestCoachSendsWithoutAcceptanceAndSeesClientChanges(t *testing.T) {
+func TestCoachCannotSendOrRestoreAthletePlans(t *testing.T) {
 	root, e := app.New(context.Background(), app.Config{Public: true, Owner: 42, BotToken: "test-bot", DataDir: t.TempDir(), Key: bytes.Repeat([]byte{9}, 32)})
 	if e != nil {
 		t.Fatal(e)
@@ -200,19 +200,22 @@ func TestCoachSendsWithoutAcceptanceAndSeesClientChanges(t *testing.T) {
 		return model.Assignment{}
 	}
 	assignment = read()
-	if assignment.Status != "assigned" || assignment.PlanID == 0 {
-		t.Fatal("athlete acceptance still required", assignment)
+	if assignment.Status != "pending" || assignment.PlanID != 0 {
+		t.Fatal("premature import", assignment)
 	}
 	send := fmt.Sprintf("/api/coaching/assignments/%d/send", offer.ID)
-	request(99, "POST", send, `{}`, 404)
-	request(77, "POST", send, `{}`, 404)
-	request(42, "POST", send, `{}`, 200)
-	if fake.queued[len(fake.queued)-1] != "654" {
-		t.Fatal("did not select last watch", fake.queued)
+	before := len(fake.tokens)
+	for _, uid := range []int64{99, 77, 42} {
+		request(uid, "POST", send, `{}`, 403)
 	}
+	request(99, "PUT", fmt.Sprintf("/api/coaching/assignments/%d", offer.ID), `{"accept":true}`, 200)
 	assignment = read()
-	if assignment.Delivery.QueuedAt == "" {
-		t.Fatal("missing queue timestamp")
+	if assignment.Status != "accepted" || assignment.PlanID == 0 {
+		t.Fatal("not imported", assignment)
+	}
+	request(42, "POST", send, `{}`, 403)
+	if len(fake.tokens) != before {
+		t.Fatal("acceptance or coach request reached Garmin")
 	}
 	p, _ := a.Store.Plan(assignment.PlanID)
 	p.Title = "Athlete edit"
@@ -227,20 +230,11 @@ func TestCoachSendsWithoutAcceptanceAndSeesClientChanges(t *testing.T) {
 	if len(fake.tokens) != calls {
 		t.Fatal("edit/read resent automatically")
 	}
-	request(42, "POST", send, `{}`, 409)
-	if len(fake.tokens) != calls {
-		t.Fatal("unconfirmed overwrite reached Garmin")
-	}
-	request(42, "POST", send, `{"restore":true}`, 200)
+	request(42, "POST", send, `{"restore":true}`, 403)
 	p, _ = a.Store.Plan(assignment.PlanID)
-	if p.Title != "Coach original" {
-		t.Fatal("manual resend did not restore original")
+	if p.Title != "Athlete edit" {
+		t.Fatal("coach overwrote athlete edits")
 	}
-	restored := read()
-	if restored.ClientState != "original" || restored.ClientChange != "modified" {
-		t.Fatal("change history lost", restored)
-	}
-	calls = len(fake.tokens)
 	request(99, "DELETE", fmt.Sprintf("/api/plans/%d", p.ID), "", 204)
 	deleted := read()
 	if deleted.ClientState != "deleted" || deleted.ClientChange != "deleted" {
@@ -249,11 +243,9 @@ func TestCoachSendsWithoutAcceptanceAndSeesClientChanges(t *testing.T) {
 	if len(fake.tokens) != calls {
 		t.Fatal("deletion triggered automatic send")
 	}
-	request(42, "POST", send, `{}`, 409)
-	request(42, "POST", send, `{"restore":true}`, 200)
-	recreated := read()
-	if recreated.PlanID == p.ID || recreated.ClientState != "original" || recreated.ClientChange != "deleted" {
-		t.Fatal("deleted assignment was not recreated safely", recreated)
+	request(42, "POST", send, `{"restore":true}`, 403)
+	if read().ClientState != "deleted" || len(fake.tokens) != calls {
+		t.Fatal("coach restored or delivered a deleted plan")
 	}
 	for _, token := range fake.tokens {
 		if token != "athlete-private" {
@@ -262,7 +254,7 @@ func TestCoachSendsWithoutAcceptanceAndSeesClientChanges(t *testing.T) {
 	}
 	calls = len(fake.tokens)
 	request(99, "PUT", fmt.Sprintf("/api/coaching/invitations/%d", rid), `{"accept":false}`, 200)
-	request(42, "POST", send, `{}`, 404)
+	request(42, "POST", send, `{}`, 403)
 	if len(fake.tokens) != calls {
 		t.Fatal("revoked trainer reached Garmin")
 	}

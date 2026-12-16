@@ -1,3 +1,4 @@
+import { createPortal } from 'react-dom';
 import { useEffect, useRef, useState } from 'react';
 import { motion, useReducedMotion } from 'motion/react';
 import { Activity as Pulse, BatteryCharging, CalendarDays, ChevronLeft, ChevronRight, Flame, Footprints, Heart, MoonStar, Settings2, UserRound } from 'lucide-react';
@@ -142,23 +143,29 @@ export function SleepPage({ data, date, setDate, period, setPeriod, light, setti
 
 export function Identity({ profile }: { profile: Profile }) {
   const name = profile.name || (profile.username ? `@${profile.username}` : 'Спортсмен G-Sign');
-  return <div className="identity"><span className="avatar">{profile.avatar ?
-    <img alt="" src={profile.avatar} /> : profile.name ? profile.name.split(/\s+/).slice(0, 2).map(s => s[0]).join('').toUpperCase() : <UserRound size={28} aria-hidden />}</span>
+  const [failedAvatar, setFailedAvatar] = useState<string>();
+  return <div className="identity"><span className="avatar">{profile.avatar && failedAvatar !== profile.avatar ?
+    <img alt="" referrerPolicy="no-referrer" src={profile.avatar} onError={() => setFailedAvatar(profile.avatar)} /> : profile.name ? profile.name.split(/\s+/).slice(0, 2).map(s => s[0]).join('').toUpperCase() : <UserRound size={28} aria-hidden />}</span>
     <div><strong>{name}</strong><p className="muted">{profile.username && profile.name ? `@${profile.username} · ` : ''}{profile.trainer ? 'Тренер' : 'Спортсмен'}</p></div></div>;
 }
 
 export function ProfilePage({ settings, openActivity, revision, today }: { settings: () => void; openActivity: OpenActivity; revision: number; today: string }) {
   const query = useResource<ProfileStats>('profile', revision);
-  const [copied, setCopied] = useState(false);
+  const [copied, setCopied] = useState(0);
+  useEffect(() => {
+    if (!copied) return;
+    const timer = window.setTimeout(() => setCopied(0), 1500);
+    return () => window.clearTimeout(timer);
+  }, [copied]);
   const [showID, setShowID] = useState(false);
   return <Result query={query}>{stats => <>
     <Card className="profile-hero"><div className="split"><Identity profile={stats.profile} />
       <Button className="icon-button" aria-label="Настройки" onClick={settings}><Settings2 size={21} /></Button></div>
       <div className="profile-id"><span className="muted">Ваш ID</span><code>{stats.profile.id}</code>
         <Button onClick={async () => {
-          try { await navigator.clipboard.writeText(stats.profile.id); setCopied(true); }
+          try { await navigator.clipboard.writeText(stats.profile.id); setCopied(n => n + 1); }
           catch { setShowID(true); }
-        }}>Скопировать ID</Button>{copied && <span role="status">Скопировано</span>}</div>
+        }}>Скопировать ID</Button>{copied > 0 && createPortal(<span key={copied} className="copy-toast" role="status">Скопировано</span>, document.body)}</div>
       {showID && <Modal title="Ваш ID" close={() => setShowID(false)}><code>{stats.profile.id}</code></Modal>}
     </Card>
     <div className="metrics four">

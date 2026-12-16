@@ -32,7 +32,10 @@ export function Coaching({ data, revision, change, openActivity, workouts }: { d
     const incoming = relationships.filter(r => r.athlete.id === me.id && r.status === 'pending');
     const eligible = relationships.filter(r => r.coach.id === me.id && r.status === 'active');
     const byID = new Map(relationships.map(rel => [rel.id, rel]));
-    const assignments = [...(result.assignments ?? [])].sort((a, b) =>
+    const assignments = (result.assignments ?? []).filter(item => {
+      const rel = byID.get(item.relation_id);
+      return rel && (rel.coach.id === me.id || !['assigned', 'accepted'].includes(item.status));
+    }).sort((a, b) =>
       `${a.plan.date}${a.plan.time ?? ''}`.localeCompare(`${b.plan.date}${b.plan.time ?? ''}`) || a.id - b.id);
     const decision = async (id: number, accept: boolean) => {
       await api(`coaching/invitations/${id}`, 'PUT', { accept });
@@ -48,7 +51,7 @@ export function Coaching({ data, revision, change, openActivity, workouts }: { d
           </div>}</div>
           {incoming.map(rel => <div className="relation stack" key={rel.id}>
             <Identity profile={rel.coach} />
-            <p>После принятия тренер увидит тренировки, маршруты, планы, комментарии и оценки нагрузки. Он сможет назначать тренировки и отправлять их на ваши часы Garmin. Доступ можно отозвать в любой момент.</p>
+            <p>После принятия тренер увидит тренировки, маршруты, планы, комментарии и оценки нагрузки. Каждое назначение нужно принять отдельно. Отправка на часы доступна только вам. Доступ можно отозвать в любой момент.</p>
             <div className="actions">
               <ActionButton tone="primary" action={() => decision(rel.id, true)}>Принять приглашение</ActionButton>
               <ActionButton action={() => decision(rel.id, false)}>Отклонить</ActionButton>
@@ -69,11 +72,11 @@ export function Coaching({ data, revision, change, openActivity, workouts }: { d
         </div>
       </Card>
       {notice && <p role="status" className="notice">{notice}</p>}
-      <section className="stack"><h2>Тренировки и предложения</h2>
+      <section className="stack"><h2>Назначения и предложения</h2>
         {!assignments.length && <Card><Empty>Пока нет назначений и предложений.</Empty></Card>}
         {assignments.map(item => {
           const rel = byID.get(item.relation_id);
-          return rel && <AssignmentCard key={item.id} {...{ item, rel, me, update, workouts, offer, setNotice }} timezone={data.settings.timezone} />;
+          return rel && <AssignmentCard key={item.id} {...{ item, rel, me, update, workouts, setNotice }} timezone={data.settings.timezone} />;
         })}
       </section>
       {dialog?.kind === 'invite' && <Modal title="Добавить спортсмена" close={close}>
@@ -91,28 +94,22 @@ export function Coaching({ data, revision, change, openActivity, workouts }: { d
             await api(`coaching/relationships/${dialog.relation.id}/assignments`, 'POST', { plan: {
               ...plan, id: 0, completed: false, completed_activity_id: undefined, coach_id: undefined, assignment_id: undefined,
             }, replaces_plan_id: dialog.plan?.id ?? 0 });
-            close(); await update();
+            close(); await update(); setNotice('Предложение отправлено.');
           }} />
       </Modal>}
-      {dialog?.kind === 'person' && <Person key={dialog.relation.id} relation={dialog.relation} coach={me.id === dialog.relation.coach.id}
+      {dialog?.kind === 'person' && <Person plans={data.plans ?? []} key={dialog.relation.id} relation={dialog.relation} coach={me.id === dialog.relation.coach.id}
         close={close} offer={offer} openActivity={openActivity} today={data.today_date} />}
     </>;
   }}</Result>;
 }
 
-function AssignmentCard({ item, rel, me, update, workouts, offer, timezone, setNotice }: { item: Assignment; rel: Relationship; me: Profile;
-  update: () => Promise<unknown>; workouts: () => void; offer: (relationship: Relationship, plan?: Plan) => void; timezone: string;
+function AssignmentCard({ item, rel, me, update, workouts, timezone, setNotice }: { item: Assignment; rel: Relationship; me: Profile;
+  update: () => Promise<unknown>; workouts: () => void; timezone: string;
   setNotice: (message: string) => void }) {
   const coach = rel.coach.id === me.id;
-  const sending = coach && me.trainer && item.from_coach && ['pending', 'accepted', 'assigned'].includes(item.status) && !item.completed;
-  const restore = ['modified', 'deleted', 'replaced'].includes(item.client_state ?? '');
   const clientChange = ({ modified: 'План изменён спортсменом', deleted: 'План удалён спортсменом', replaced: 'Заменена другим назначением' } as Record<string, string>)[item.client_state ?? ''];
   const formatter = new Intl.DateTimeFormat('ru-RU', { dateStyle: 'short', timeStyle: 'short', timeZone: timezone });
-  const send = async () => {
-    const result = await api<{ message: string }>(`coaching/assignments/${item.id}/send`, 'POST', { restore });
-    setNotice(result.message); await update();
-  };
-  const status = item.status === 'pending' ? item.from_coach ? 'Ожидает отправки' : 'Ожидает ответа тренера'
+  const status = item.status === 'pending' ? item.from_coach ? 'Ожидает решения спортсмена' : 'Ожидает ответа тренера'
     : item.status === 'assigned' || (item.from_coach && item.status === 'accepted') ? 'Назначена'
       : item.status === 'accepted' ? 'Согласовано' : item.status === 'cancelled' ? 'Отменено' : 'Отклонено';
   return <Card title={item.plan.title} extra={<Sport type={item.plan.workout?.sport} kind={item.plan.kind} />}>
@@ -131,22 +128,18 @@ function AssignmentCard({ item, rel, me, update, workouts, offer, timezone, setN
       {rel.status === 'active' && <div className="actions">
         {item.status === 'pending' && (item.from_coach ? !coach : coach) && (!coach || me.trainer) &&
           [true, false].map(accept => <ActionButton key={String(accept)} tone={accept ? 'primary' : undefined}
-            action={async () => { await api(`coaching/assignments/${item.id}`, 'PUT', { accept }); await update(); }}>
-            {accept ? (coach ? 'Согласовать тренировку' : 'Принять в свой календарь') : 'Отклонить'}
+            action={async () => { await api(`coaching/assignments/${item.id}`, 'PUT', { accept });
+              await update();
+              if (accept && !coach) workouts();
+              else setNotice(accept ? 'Предложение отправлено спортсмену на подтверждение.' : 'Предложение отклонено.'); }}>
+            {accept ? (coach ? 'Согласовать тренировку' : 'Принять тренировку') : 'Отклонить'}
           </ActionButton>)}
-        {sending && (restore ? <Confirm label="Восстановить и отправить на часы"
-          title="Восстановить исходный вариант назначения у спортсмена и отправить его на последние использованные часы?" action={send} />
-          : <ActionButton tone="primary" action={send}>{item.delivery?.queued_at ? 'Отправить повторно' : 'Отправить на часы'}</ActionButton>)}
-        {!coach && item.from_coach && ['accepted', 'assigned'].includes(item.status) && !!item.plan_id && <>
-          {!['deleted', 'replaced'].includes(item.client_state ?? '') && <Button onClick={() => offer(rel, { ...item.plan, id: item.plan_id! })}>Предложить изменение</Button>}
-          <Button onClick={workouts}>Открыть тренировки</Button>
-        </>}
       </div>}
     </div>
   </Card>;
 }
 
-function Person({ relation, coach, close, offer, openActivity, today }: { relation: Relationship; coach: boolean; close: () => void;
+function Person({ relation, coach, close, offer, openActivity, today, plans }: { plans: Plan[]; relation: Relationship; coach: boolean; close: () => void;
   offer: (relationship: Relationship, plan?: Plan) => void; openActivity: OpenActivity; today: string }) {
   const person = coach ? relation.athlete : relation.coach;
   const base = `coaching/relationships/${relation.id}`;
@@ -164,6 +157,9 @@ function Person({ relation, coach, close, offer, openActivity, today }: { relati
       {saved && <p role="status">Заметки сохранены.</p>}
     </Form>}</Result>
     <div><Button onClick={() => offer(relation)}>{coach ? 'Назначить тренировку' : 'Предложить тренировку'}</Button></div>
+    {!coach && plans.filter(plan => plan.coach_id === relation.coach.id && !plan.completed).map(plan =>
+      <Row key={plan.id} title={plan.title} detail={dateText(plan.date)}
+        end={<Button onClick={() => offer(relation, plan)}>Предложить изменение</Button>} />)}
     {coach && <Result query={athlete}>{data => {
       const plans = data.plans ?? [];
       const activities = data.activities ?? [];

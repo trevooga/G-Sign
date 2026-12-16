@@ -609,9 +609,15 @@ body:has([role="dialog"]) .add-workout-fab {
   .page-content :is(.card, .activity-card, .plan-card, .row-button, .identity) {
     animation: surface-in .42s var(--spring) backwards;
   }
-  .metrics .metric:nth-child(2) { animation-delay: 45ms; }
-  .metrics .metric:nth-child(3) { animation-delay: 90ms; }
-  .metrics .metric:nth-child(4) { animation-delay: 135ms; }
+  .page-content .metrics .metric {
+    animation: ov-widget-in .58s cubic-bezier(.22,.8,.24,1) 80ms backwards;
+  }
+  .page-content .metrics .metric:nth-child(2) { animation-delay: 135ms; }
+  .page-content .metrics .metric:nth-child(3) { animation-delay: 190ms; }
+  .page-content .metrics .metric:nth-child(4) { animation-delay: 245ms; }
+  .page-content .activity-list .activity-card {
+    animation: history-tile .44s ease-out backwards;
+  }
   :is(.page-content, .dialog, .brand, #navigation) svg.lucide:not(.spin) {
     animation: icon-arrive .36s var(--spring) .06s backwards;
   }
@@ -646,3 +652,30 @@ body:has([role="dialog"]) .add-workout-fab {
   font-size: clamp(10px, 3vw, 14px);
 }
 .settings-categories ~ section:not([hidden]) { display: grid; gap: 16px; }
+
+@keyframes history-tile {
+  from { opacity: 0; translate: 0 15px; scale: .985; }
+  to { opacity: 1; translate: 0 0; scale: 1; }
+}
+.copy-toast {
+  position: fixed;
+  z-index: 80;
+  bottom: calc(90px + var(--safe-bottom));
+  left: 50%;
+  transform: translateX(-50%);
+  padding: 9px 17px;
+  border-radius: 24px;
+  color: #fff;
+  background: #171719cb;
+  -webkit-backdrop-filter: blur(18px);
+  backdrop-filter: blur(18px);
+  box-shadow: var(--rim);
+  pointer-events: none;
+  font-size: 14px;
+  animation: copied 1.5s ease both;
+}
+@keyframes copied {
+  0%, 100% { opacity: 0; translate: 0 6px; }
+  12%, 86% { opacity: 1; translate: 0 0; }
+}
+.chart-fade { position: absolute; inset: 0; width: 100%; height: 100%; pointer-events: none; }

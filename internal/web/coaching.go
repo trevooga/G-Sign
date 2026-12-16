@@ -286,98 +286,11 @@ func coachingRoutes(api *http.ServeMux, a *app.App) {
 			internal(w, e)
 			return
 		}
-		if uid == rel.CoachID && a.Hub != nil {
-			athlete, release, err := a.Hub.Acquire(rel.AthleteID)
-			if err != nil {
-				fail(w, 503, "Назначение сохранено. Повторите отправку позже")
-				return
-			}
-			defer release()
-			coach, err := s.Profile(uid)
-			if err != nil {
-				internal(w, err)
-				return
-			}
-			item, err := s.Assignment(id)
-			if err != nil {
-				internal(w, err)
-				return
-			}
-			if _, err = prepareAssignment(s, athlete, item, coach, false); err != nil {
-				internal(w, err)
-				return
-			}
-		}
 		reply(w, 201, map[string]int64{"id": id})
 	})
+	// Older clients must never be able to queue workouts in another account.
 	route("POST /api/coaching/assignments/{id}/send", func(w http.ResponseWriter, r *http.Request) {
-		id, e := strconv.ParseInt(r.PathValue("id"), 10, 64)
-		if e != nil || a.Hub == nil {
-			fail(w, 404, "Назначение не найдено")
-			return
-		}
-		var input struct {
-			Restore bool `json:"restore"`
-		}
-		if !decode(w, r, &input) {
-			return
-		}
-		item, e := s.Assignment(id)
-		if e != nil {
-			fail(w, 404, "Назначение не найдено")
-			return
-		}
-		rel, e := s.Relationship(item.RelationID)
-		if e != nil || rel.Status != "active" || rel.CoachID != uid || item.SenderID != uid || (item.Status != "pending" && item.Status != "accepted" && item.Status != "assigned") {
-			fail(w, 404, "Назначение не найдено или доступ отозван")
-			return
-		}
-		coach, e := s.Profile(uid)
-		if e != nil || !coach.Trainer {
-			fail(w, 403, "Включите режим тренера")
-			return
-		}
-		if e = workout.ValidatePlan(item.Plan); e != nil {
-			fail(w, 400, e.Error())
-			return
-		}
-		athlete, release, e := a.Hub.Acquire(rel.AthleteID)
-		if e != nil {
-			fail(w, 503, "Повторите позже")
-			return
-		}
-		defer release()
-		if !athlete.ConnectStatus().Connected {
-			fail(w, 409, "У спортсмена не подключён Garmin Connect")
-			return
-		}
-		if e = assignmentState(athlete, &item); e != nil {
-			internal(w, e)
-			return
-		}
-		if (item.ClientState == "modified" || item.ClientState == "deleted" || item.ClientState == "replaced") && !input.Restore {
-			fail(w, 409, "Спортсмен изменил или удалил план. Подтвердите восстановление назначенного варианта перед повторной отправкой")
-			return
-		}
-		pid, e := prepareAssignment(s, athlete, item, coach, input.Restore)
-		if e != nil {
-			fail(w, 409, e.Error())
-			return
-		}
-		result, e := athlete.DeliverPlan(r.Context(), pid, "")
-		if e != nil {
-			if err := s.RecordAssignmentDelivery(id, "", e.Error()); err != nil {
-				internal(w, err)
-				return
-			}
-			fail(w, 400, e.Error())
-			return
-		}
-		if e = s.RecordAssignmentDelivery(id, result.UpdatedAt, ""); e != nil {
-			internal(w, e)
-			return
-		}
-		reply(w, 200, map[string]any{"queued": result.Queued, "queued_at": result.UpdatedAt, "plan_id": pid, "message": "Тренировка поставлена в очередь последних использованных часов спортсмена. Получение произойдёт при синхронизации Garmin"})
+		fail(w, 403, "Только спортсмен может отправить принятую тренировку на свои часы")
 	})
 	route("PUT /api/coaching/assignments/{id}", func(w http.ResponseWriter, r *http.Request) {
 		id, e := strconv.ParseInt(r.PathValue("id"), 10, 64)
@@ -419,28 +332,9 @@ func coachingRoutes(api *http.ServeMux, a *app.App) {
 					fail(w, 403, "Включите режим тренера")
 					return
 				}
-				endorsedID, err := s.EndorseProposal(item, uid)
-				e = err
-				if e != nil {
-					internal(w, e)
+				if _, err := s.EndorseProposal(item, uid); err != nil {
+					internal(w, err)
 					return
-				}
-				if endorsedID > 0 && a.Hub != nil {
-					athlete, release, err := a.Hub.Acquire(rel.AthleteID)
-					if err != nil {
-						fail(w, 503, "Предложение согласовано. Повторите отправку позже")
-						return
-					}
-					defer release()
-					offer, err := s.Assignment(endorsedID)
-					if err != nil {
-						internal(w, err)
-						return
-					}
-					if _, err = prepareAssignment(s, athlete, offer, coach, false); err != nil {
-						internal(w, err)
-						return
-					}
 				}
 				reply(w, 200, map[string]string{"status": "accepted"})
 				return

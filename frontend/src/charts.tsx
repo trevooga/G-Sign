@@ -31,8 +31,8 @@ const palette = {
     axis: 'rgba(255,255,255,.16)',
     grid: 'rgba(255,255,255,.08)',
     series: ['#e0b18a', '#7f9aa3', '#b08c94', '#8799b3', '#a99c7c', '#9a8fae'],
-    bar: '#464f62',
-    barActive: '#e0b18a',
+    bar: '#e1ae89',
+    barActive: '#ffe0b9',
     band: 'rgba(224, 177, 138,.13)',
   },
 };
@@ -172,7 +172,7 @@ export function Timeline({ detail, timezone, light = false }: { detail: Detail; 
   const tipLabel = (x: number) => detail.kind === 'activity' || !detail.start ? clock(x) : tipFormat.format(new Date((detail.start + x) * 1000));
 
   const option = useMemo(() => ({
-    animation: !reduced, animationDuration: 300, animationDurationUpdate: 0,
+    animation: !reduced, animationDuration: 510, animationEasing: 'cubicOut', animationDurationUpdate: 0,
     grid: { left: leftPad, right: rightPad, top: 16, bottom: 30 },
     xAxis: { type: 'value', min: range[0], max: range[1], splitNumber: 4,
       axisLabel: { color: tone.ink, formatter: xLabel, hideOverlap: true, margin: 10 },
@@ -254,12 +254,32 @@ export function Timeline({ detail, timezone, light = false }: { detail: Detail; 
     return () => window.removeEventListener('blur', cancel);
   }, []);
 
+  function toggleSeries(id: string) {
+    const plot = plotRef.current;
+    const canvas = plot?.querySelector('canvas');
+    // Fade the previous frame over the new axes. Zoom and cursor updates stay immediate.
+    if (!reduced && plot && canvas && selected.includes(id) && selected.length > 1) {
+      plot.querySelector('.chart-fade')?.remove();
+      const previous = document.createElement('canvas');
+      previous.width = canvas.width;
+      previous.height = canvas.height;
+      previous.className = 'chart-fade';
+      previous.setAttribute('aria-hidden', 'true');
+      previous.getContext('2d')?.drawImage(canvas, 0, 0);
+      plot.appendChild(previous);
+      const fade = previous.animate([{ opacity: 1 }, { opacity: 0 }], { duration: 380, easing: 'ease-out' });
+      fade.onfinish = () => previous.remove();
+    }
+    setActive(null);
+    setSelected(ids => ids.includes(id) ? ids.filter(key => key !== id) : [...ids, id]);
+  }
+
   if (!series.length) return <><Empty>Для этой записи нет доступных временных рядов.</Empty><Notes notes={detail.notes} /></>;
   return <ChartView title={detail.title} expanded={expanded} setExpanded={setExpanded}>
     <div className="chart-section stack" data-testid="timeline-section" data-tone={light ? 'light' : 'dark'}>
     <div className="chart-toolbar">
       {series.length > 1 && <div className="chips" role="group" aria-label="Ряды измерений">{series.map(s => <Button key={s.id} aria-pressed={selected.includes(s.id)}
-        onClick={() => setSelected(ids => ids.includes(s.id) ? ids.filter(id => id !== s.id) : [...ids, s.id])}>
+        onClick={() => toggleSeries(s.id)}>
         <span className="series-dot" style={{ backgroundColor: s.color }} />{s.name}{s.unit && ` · ${s.unit}`}
       </Button>)}</div>}
       <span className="chart-range-label" data-testid="chart-range-label">{`${xLabel(range[0])} — ${xLabel(range[1])}`}</span>

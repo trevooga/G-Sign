@@ -5,7 +5,6 @@ import (
 	"errors"
 	"g-sign/internal/app"
 	"g-sign/internal/model"
-	"g-sign/internal/store"
 	"net/http"
 )
 
@@ -54,37 +53,8 @@ func assignmentState(athlete *app.App, item *model.Assignment) error {
 	}
 	return nil
 }
-func prepareAssignment(s *store.Store, athlete *app.App, item model.Assignment, coach model.Profile, restore bool) (int64, error) {
-	if e := assignmentState(athlete, &item); e != nil {
-		return 0, e
-	}
-	if item.Completed {
-		return 0, errors.New("Тренировка уже выполнена. Создайте новое назначение")
-	}
-	p := item.Plan
-	p.CoachID = coach.PublicID
-	p.AssignmentID = item.ID
-	var id int64
-	var e error
-	if restore {
-		id, e = athlete.Store.RestoreAssignment(item.ID, p)
-	} else if item.PlanID > 0 {
-		id = item.PlanID
-	} else {
-		id, e = athlete.Store.ImportAssignment(item.ID, p, item.ReplacesPlanID)
-	}
-	if e != nil {
-		return 0, e
-	}
-	if e = s.AssignPlan(item.ID, id); e != nil {
-		return 0, e
-	}
-	athlete.InvalidateForecast()
-	return id, nil
-}
 
-// Plan writes and explicit sends share the relationship lock. A client edit
-// cannot race the coach's state check and silently change the payload in flight.
+// Serialize local edits with athlete acceptance of a replacement.
 func planWrite(a *app.App, fn http.HandlerFunc) http.HandlerFunc {
 	return func(w http.ResponseWriter, r *http.Request) {
 		if a.Hub != nil {

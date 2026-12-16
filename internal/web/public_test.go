@@ -21,7 +21,10 @@ import (
 )
 
 func userAuth(id int64, token string) string {
-	v := url.Values{"auth_date": {strconv.FormatInt(time.Now().Unix(), 10)}, "user": {fmt.Sprintf(`{"id":%d}`, id)}}
+	return signedWebUser(fmt.Sprintf(`{"id":%d}`, id), token)
+}
+func signedWebUser(user, token string) string {
+	v := url.Values{"auth_date": {strconv.FormatInt(time.Now().Unix(), 10)}, "user": {user}}
 	check := "auth_date=" + v.Get("auth_date") + "\nuser=" + v.Get("user")
 	secret := hmac.New(sha256.New, []byte("WebAppData"))
 	secret.Write([]byte(token))
@@ -114,6 +117,34 @@ func TestPublicUsersCannotReadOrMutateEachOther(t *testing.T) {
 		handler.ServeHTTP(out, r)
 		if out.Code != 401 {
 			t.Fatal("unauthenticated route", path, out.Code)
+		}
+	}
+}
+
+func TestTelegramAvatarFromVerifiedProfile(t *testing.T) {
+	a, err := app.New(context.Background(), app.Config{Public: true, Owner: 42, BotToken: "test-bot", DataDir: t.TempDir(), Key: bytes.Repeat([]byte{2}, 32)})
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer a.Close()
+	hub, err := app.NewHub(a)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer hub.Close()
+	h := PublicHandler(hub)
+	for _, tc := range []struct{ photo, want string }{
+		{"https://t.me/i/userpic/320/test.jpg", "https://t.me/i/userpic/320/test.jpg"},
+		{"https://example.test/test.jpg", ""},
+		{"", ""},
+	} {
+		r := httptest.NewRequest("GET", "https://example.test/api/profile", nil)
+		r.Header.Set("X-Telegram-Init-Data", signedWebUser(fmt.Sprintf(`{"id":42,"photo_url":%q}`, tc.photo), "test-bot"))
+		w := httptest.NewRecorder()
+		h.ServeHTTP(w, r)
+		profile, e := a.Store.Profile(42)
+		if w.Code != 200 || e != nil || profile.Avatar != tc.want {
+			t.Fatalf("avatar %q: %d %v %q", tc.photo, w.Code, e, profile.Avatar)
 		}
 	}
 }

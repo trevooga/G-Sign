@@ -56,10 +56,10 @@
   --shadow-lift: 0 28px 52px -26px rgba(0, 0, 0, .86), 0 4px 12px rgba(0, 0, 0, .34);
 
   /* Фоновые оттенки (очень сдержанные) */
-  --tint-green: #73958e55;
-  --tint-blue: #789fa48c;
+  --tint-clay: #c6907355;
+  --tint-sand: #c69e818c;
   --tint-warm: #df99747d;
-  --tint-sage: #9aaa846e;
+  --tint-honey: #c6a2736e;
 }
 
 /* --------------------------------------------------------------------------
@@ -90,10 +90,10 @@ body::before {
   z-index: -2;
   pointer-events: none;
   background:
-    radial-gradient(58vmax 46vmax at 24% 12%, var(--tint-green) 0%, rgba(130, 148, 132, 0) 68%),
-    radial-gradient(47vmax 34vmax at 72% 20%, var(--tint-blue) 0%, rgba(104, 122, 134, 0) 70%),
+    radial-gradient(58vmax 46vmax at 24% 12%, var(--tint-clay) 0%, rgba(130, 148, 132, 0) 68%),
+    radial-gradient(47vmax 34vmax at 72% 20%, var(--tint-sand) 0%, rgba(104, 122, 134, 0) 70%),
     radial-gradient(40vmax 36vmax at 79% 78%, var(--tint-warm) 0%, rgba(140, 126, 104, 0) 70%),
-    radial-gradient(38vmax 32vmax at 24% 82%, var(--tint-sage) 0%, rgba(136, 152, 102, 0) 72%);
+    radial-gradient(38vmax 32vmax at 24% 82%, var(--tint-honey) 0%, rgba(136, 152, 102, 0) 72%);
   transform: translate3d(0, 0, 0);
   animation: glass-drift 15s ease-in-out infinite alternate;
   will-change: transform;
@@ -1504,6 +1504,6 @@ footer strong {
   to { opacity: 1; translate: 0 0; }
 }
 @media (prefers-reduced-motion: no-preference) {
-  .dropdown[data-state=open], .page-content .metrics { animation: surface-in .24s var(--spring); }
+  .dropdown[data-state=open] { animation: surface-in .24s var(--spring); }
   .dropdown[data-state=closed] { animation: surface-in .14s ease-in reverse; }
 }

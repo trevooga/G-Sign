@@ -51,7 +51,8 @@ func run() error {
 	if !c.Demo {
 		bot := telegram.New(a)
 		bot.Hub = hub
-		services.Add(2)
+		services.Add(3)
+		go func() { defer services.Done(); bot.AssignmentNotices(ctx) }()
 		go func() { defer services.Done(); bot.Poll(ctx) }()
 		go func() { defer services.Done(); bot.Schedule(ctx) }()
 	}

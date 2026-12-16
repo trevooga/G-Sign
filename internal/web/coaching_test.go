@@ -83,8 +83,8 @@ func TestCoachingConsentIsolationAndIdempotentAcceptance(t *testing.T) {
 	}
 	defer release()
 	before, _ := a.Store.Plans()
-	if len(before) != 1 {
-		t.Fatal("coach assignment must appear without per-plan acceptance")
+	if len(before) != 0 {
+		t.Fatal("coach assignment appeared before per-plan acceptance")
 	}
 	expect(99, "PUT", route, `{"accept":true}`, 200)
 	expect(99, "PUT", route, `{"accept":true}`, 200)
@@ -99,7 +99,7 @@ func TestCoachingConsentIsolationAndIdempotentAcceptance(t *testing.T) {
 		t.Fatal("feedback missing or private notes leaked")
 	}
 
-	// An athlete proposal is applied after coach endorsement, without a second acceptance.
+	// An athlete proposal still needs athlete approval after coach endorsement.
 	proposal := `{"replaces_plan_id":1,"plan":{"date":"2026-12-20","title":"Shorter run","workout":{"sport":"running","steps":[{"kind":"active","duration":{"type":"distance","value":3000},"target":{"type":"open"}}]}}}`
 	var proposed struct {
 		ID int64 `json:"id"`
@@ -109,8 +109,8 @@ func TestCoachingConsentIsolationAndIdempotentAcceptance(t *testing.T) {
 	expect(42, "PUT", proposalRoute, `{"accept":true}`, 200)
 	expect(42, "PUT", proposalRoute, `{"accept":true}`, 200)
 	unchanged, _ := a.Store.Plan(1)
-	if unchanged.Title != "Shorter run" {
-		t.Fatal("endorsed proposal was not applied")
+	if unchanged.Title != "Coach run" {
+		t.Fatal("endorsed proposal changed the plan before approval")
 	}
 	var inbox struct {
 		Assignments []model.Assignment `json:"assignments"`
@@ -118,7 +118,7 @@ func TestCoachingConsentIsolationAndIdempotentAcceptance(t *testing.T) {
 	json.Unmarshal(expect(99, "GET", "/api/coaching", "", 200).Body.Bytes(), &inbox)
 	pending := []model.Assignment{}
 	for _, item := range inbox.Assignments {
-		if item.Status == "assigned" && item.Plan.Title == "Shorter run" {
+		if item.Status == "pending" && item.Plan.Title == "Shorter run" {
 			pending = append(pending, item)
 		}
 	}
