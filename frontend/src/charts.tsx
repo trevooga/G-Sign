@@ -1,6 +1,6 @@
 import * as Dialog from '@radix-ui/react-dialog';
 import { Maximize2, Minimize2 } from 'lucide-react';
-import { useEffect, useLayoutEffect, useMemo, useRef, useState, type PointerEvent, type ReactNode, type RefObject } from 'react';
+import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState, type PointerEvent, type ReactNode } from 'react';
 import ReactEChartsCore from 'echarts-for-react/lib/core';
 import * as echarts from 'echarts/core';
 import { LineChart, BarChart } from 'echarts/charts';
@@ -63,16 +63,15 @@ function useHeld<T>(active: T | null, delay = 220): T | null {
 
 // Плавающая стеклянная подсказка: абсолютная внутри области графика, позиция
 // пересчитывается по фактическому размеру текста и ограничивается контейнером.
-function ChartTip({ anchor, plotRef, light, children }: {
+function ChartTip({ anchor, plot, light, children }: {
   anchor: { x: number; y: number } | null;
-  plotRef: RefObject<HTMLDivElement | null>;
+  plot: HTMLDivElement | null;
   light: boolean;
   children: ReactNode;
 }) {
   const ref = useRef<HTMLDivElement>(null);
   useLayoutEffect(() => {
     const tip = ref.current;
-    const plot = plotRef.current;
     if (!tip || !plot || !anchor) return;
     const box = plot.getBoundingClientRect();
     const size = tip.getBoundingClientRect();
@@ -98,22 +97,88 @@ function ChartTip({ anchor, plotRef, light, children }: {
     data-tone={light ? 'light' : 'dark'} aria-hidden={anchor ? undefined : true}>{children}</div>;
 }
 
+// A departing portal can detach after the inline canvas has already mounted.
+function usePlotNode() {
+  const [plot, setPlot] = useState<HTMLDivElement | null>(null);
+  const bind = useCallback((node: HTMLDivElement | null) => {
+    if (!node) return;
+    setPlot(node);
+    return () => setPlot(current => current === node ? null : current);
+  }, []);
+  return [plot, bind] as const;
+}
+
+// The canvas remounts in the portal. Keep the data drawn during the size transition.
+function useChartMode() {
+  const [expanded, setMode] = useState(false);
+  const [resizing, setResizing] = useState(false);
+  useEffect(() => {
+    if (!resizing) return;
+    const timer = window.setTimeout(() => setResizing(false), 450);
+    return () => window.clearTimeout(timer);
+  }, [expanded, resizing]);
+  return { expanded, resizing, setExpanded: (open: boolean) => { setResizing(true); setMode(open); } };
+}
+
 function ChartView({ children, title, expanded, setExpanded }: {
   children: ReactNode; title: string; expanded: boolean; setExpanded: (value: boolean) => void;
 }) {
   const frame = useRef<HTMLDivElement>(null);
-  const height = useRef(0);
-  return <Dialog.Root open={expanded} onOpenChange={setExpanded}>
-    <div className="chart-frame" ref={frame} style={expanded ? { height: height.current } : undefined}>
+  const screen = useRef<HTMLDivElement>(null);
+  const veil = useRef<HTMLDivElement>(null);
+  const origin = useRef({ height: 0, offset: 0, plotHeight: 0 });
+  const closing = useRef(false);
+  const reduced = useReducedMotion();
+
+  function transition(open: boolean) {
+    const panel = screen.current;
+    const backdrop = veil.current;
+    if (!panel || !backdrop || !frame.current || reduced || !panel.animate) {
+      if (!open) setExpanded(false);
+      return;
+    }
+    // Measure the placeholder again on close, including after a device rotation.
+    const rect = frame.current.getBoundingClientRect();
+    const target = panel.querySelector<HTMLElement>('.chart-plot, .bar-chart');
+    const start = origin.current;
+    const sx = rect.width / (target?.offsetWidth || panel.offsetWidth);
+    const left = rect.left - (target?.offsetLeft ?? 0) * sx;
+    const sy = target && start.plotHeight ? start.plotHeight / target.offsetHeight : rect.height / panel.offsetHeight;
+    const top = rect.top + start.offset - (target?.offsetTop ?? 0) * sy;
+    const compact = `translate3d(${left}px, ${top}px, 0) scale(${sx}, ${sy})`;
+    const timing: KeyframeAnimationOptions = { fill: open ? 'none' : 'forwards', duration: open ? 420 : 330, easing: 'cubic-bezier(.22,.75,.22,1)' };
+    const current = getComputedStyle(panel);
+    const animation = panel.animate([
+      { transform: open ? compact : current.transform, opacity: open ? .85 : current.opacity },
+      { transform: open ? 'none' : compact, opacity: open ? 1 : .85 },
+    ], timing);
+    backdrop.animate([{ opacity: open ? 0 : getComputedStyle(backdrop).opacity }, { opacity: open ? 1 : 0 }], timing);
+    if (!open) animation.onfinish = () => setExpanded(false);
+  }
+
+  function change(open: boolean) {
+    if (open) {
+      const container = frame.current!;
+      const plot = container.querySelector<HTMLElement>('.chart-plot, .bar-chart');
+      origin.current = { height: container.offsetHeight, offset: plot?.offsetTop ?? 0, plotHeight: plot?.offsetHeight ?? 0 };
+      closing.current = false;
+      setExpanded(true);
+    } else if (!closing.current) {
+      closing.current = true;
+      transition(false);
+    }
+  }
+
+  return <Dialog.Root open={expanded} onOpenChange={change}>
+    <div className="chart-frame" ref={frame} style={expanded ? { height: origin.current.height } : undefined}>
       {!expanded && children}
-      <Dialog.Trigger className="chart-expand" aria-label="Развернуть график"
-        onClick={() => { height.current = frame.current?.offsetHeight ?? 0; }}>
+      <Dialog.Trigger className="chart-expand" aria-label="Развернуть график">
         <Maximize2 size={17} aria-hidden />
       </Dialog.Trigger>
     </div>
     <Dialog.Portal>
-      <Dialog.Overlay className="chart-veil" />
-      <Dialog.Content className="chart-screen" aria-describedby={undefined}>
+      <Dialog.Overlay ref={veil} className="chart-veil" />
+      <Dialog.Content ref={screen} onOpenAutoFocus={() => transition(true)} className="chart-screen" aria-describedby={undefined}>
         <header><Dialog.Title>{title}</Dialog.Title>
           <Dialog.Close aria-label="Свернуть график"><Minimize2 size={20} aria-hidden /></Dialog.Close>
         </header>
@@ -126,8 +191,8 @@ function ChartView({ children, title, expanded, setExpanded }: {
 export function Timeline({ detail, timezone, light = false }: { detail: Detail; timezone: string; light?: boolean }) {
   const reduced = useReducedMotion();
   const tone = palette[light ? 'light' : 'dark'];
-  const [expanded, setExpanded] = useState(false);
-  const plotRef = useRef<HTMLDivElement>(null);
+  const { expanded, setExpanded, resizing } = useChartMode();
+  const [plot, bindPlot] = usePlotNode();
   const pointers = useRef<Pointers>(new Map());
   const pointer = useRef<number | null>(null);
   const gesture = useRef<PinchGesture | null>(null);
@@ -172,7 +237,7 @@ export function Timeline({ detail, timezone, light = false }: { detail: Detail; 
   const tipLabel = (x: number) => detail.kind === 'activity' || !detail.start ? clock(x) : tipFormat.format(new Date((detail.start + x) * 1000));
 
   const option = useMemo(() => ({
-    animation: !reduced, animationDuration: 510, animationEasing: 'cubicOut', animationDurationUpdate: 0,
+    animation: !reduced && !resizing, animationDuration: 510, animationEasing: 'cubicOut', animationDurationUpdate: 0,
     grid: { left: leftPad, right: rightPad, top: 16, bottom: 30 },
     xAxis: { type: 'value', min: range[0], max: range[1], splitNumber: 4,
       axisLabel: { color: tone.ink, formatter: xLabel, hideOverlap: true, margin: 10 },
@@ -192,7 +257,7 @@ export function Timeline({ detail, timezone, light = false }: { detail: Detail; 
       areaStyle: i === 0 && !s.step ? { opacity: light ? .1 : .13 } : undefined,
       silent: true, emphasis: { disabled: true }, z: 2,
     })),
-  }), [visible, range, reduced, light, leftPad, rightPad, dateFormat, tone, xLabel]);
+  }), [visible, range, reduced, resizing, light, leftPad, rightPad, dateFormat, tone, xLabel]);
 
   const scrubAt = (event: PointerEvent<HTMLDivElement>) => {
     const rect = event.currentTarget.getBoundingClientRect();
@@ -228,8 +293,8 @@ export function Timeline({ detail, timezone, light = false }: { detail: Detail; 
   // Ctrl/⌘ + колесо (в т.ч. pinch-жест тачпада) масштабирует вокруг курсора.
   // Обычное колесо не перехватываем — вертикальный скролл страницы остаётся рабочим.
   const hasPlot = visible.length > 0;
-  useEffect(() => {
-    const node = plotRef.current;
+  useLayoutEffect(() => {
+    const node = plot;
     if (!node || !hasPlot) return;
     const onWheel = (event: WheelEvent) => {
       if (!event.ctrlKey && !event.metaKey) return;
@@ -247,7 +312,7 @@ export function Timeline({ detail, timezone, light = false }: { detail: Detail; 
     };
     node.addEventListener('wheel', onWheel, { passive: false });
     return () => node.removeEventListener('wheel', onWheel);
-  }, [expanded, hasPlot, leftPad, rightPad, total, minSpan]);
+  }, [plot, hasPlot, leftPad, rightPad, total, minSpan]);
   useEffect(() => {
     const cancel = () => { pointers.current.clear(); pointer.current = null; gesture.current = null; setActive(null); };
     window.addEventListener('blur', cancel);
@@ -255,7 +320,6 @@ export function Timeline({ detail, timezone, light = false }: { detail: Detail; 
   }, []);
 
   function toggleSeries(id: string) {
-    const plot = plotRef.current;
     const canvas = plot?.querySelector('canvas');
     // Fade the previous frame over the new axes. Zoom and cursor updates stay immediate.
     if (!reduced && plot && canvas && selected.includes(id) && selected.length > 1) {
@@ -285,7 +349,7 @@ export function Timeline({ detail, timezone, light = false }: { detail: Detail; 
       <span className="chart-range-label" data-testid="chart-range-label">{`${xLabel(range[0])} — ${xLabel(range[1])}`}</span>
     </div>
     {visible.length ? <>
-      <div className="chart-plot" ref={plotRef} data-testid="timeline" data-tone={light ? 'light' : 'dark'} role="group" tabIndex={0}
+      <div className="chart-plot" ref={bindPlot} data-testid="timeline" data-tone={light ? 'light' : 'dark'} role="group" tabIndex={0}
         aria-label={`${detail.title}: временные ряды. Нажмите и удерживайте график или используйте стрелки влево и вправо, чтобы увидеть значения.`}
         onPointerDown={event => {
           if (event.pointerType === 'mouse' && event.button !== 0) return;
@@ -343,7 +407,7 @@ export function Timeline({ detail, timezone, light = false }: { detail: Detail; 
             style={{ left: `${clamp((shown ? shown.x : range[0]) - range[0], 0, span) / span * 100}%` }} />
         </div>
         <div className="chart-hit" data-testid="chart-hover-zone" aria-hidden="true" />
-        <ChartTip anchor={active ? { x: active.px, y: active.py } : null} plotRef={plotRef} light={light}>
+        <ChartTip anchor={active ? { x: active.px, y: active.py } : null} plot={plot} light={light}>
           {shown && <>
             <div className="chart-tooltip__time">{tipLabel(shown.x)}</div>
             {visible.map(s => {
@@ -371,8 +435,8 @@ export function TrendBars({ values, label, light = false, unit = 'ч' }: {
 }) {
   const reduced = useReducedMotion();
   const tone = palette[light ? 'light' : 'dark'];
-  const [expanded, setExpanded] = useState(false);
-  const plotRef = useRef<HTMLDivElement>(null);
+  const { expanded, setExpanded, resizing } = useChartMode();
+  const [plot, bindPlot] = usePlotNode();
   const pointers = useRef<Pointers>(new Map());
   const pointer = useRef<number | null>(null);
   const gesture = useRef<PinchGesture | null>(null);
@@ -395,7 +459,7 @@ export function TrendBars({ values, label, light = false, unit = 'ч' }: {
   }, [totalCount]);
 
   const option = useMemo(() => ({
-    animation: !reduced, animationDuration: 260, animationDurationUpdate: 0,
+    animation: !reduced && !resizing, animationDuration: 260, animationDurationUpdate: 0,
     grid: { top: 16, bottom: 30, left: 44, right: 14 },
     xAxis: { type: 'category', data: slice.map(item => shortDate(item.date)),
       axisLabel: { color: tone.ink, hideOverlap: true, margin: 10 },
@@ -407,7 +471,7 @@ export function TrendBars({ values, label, light = false, unit = 'ч' }: {
         color: from + i === activeIndex ? tone.barActive : tone.bar, borderRadius: [5, 5, 0, 0],
       } })),
     }],
-  }), [slice, from, activeIndex, reduced, light, tone]);
+  }), [slice, from, activeIndex, reduced, resizing, light, tone]);
 
   const barAt = (event: PointerEvent<HTMLDivElement>) => {
     const rect = event.currentTarget.getBoundingClientRect();
@@ -442,8 +506,8 @@ export function TrendBars({ values, label, light = false, unit = 'ч' }: {
   };
 
   // Ctrl/⌘ + колесо — масштаб вокруг курсора; обычное колесо по-прежнему скроллит страницу.
-  useEffect(() => {
-    const node = plotRef.current;
+  useLayoutEffect(() => {
+    const node = plot;
     if (!node || !hasData) return;
     const onWheel = (event: WheelEvent) => {
       if (!event.ctrlKey && !event.metaKey) return;
@@ -463,7 +527,7 @@ export function TrendBars({ values, label, light = false, unit = 'ч' }: {
     };
     node.addEventListener('wheel', onWheel, { passive: false });
     return () => node.removeEventListener('wheel', onWheel);
-  }, [expanded, hasData, totalCount, minCount]);
+  }, [plot, hasData, totalCount, minCount]);
   useEffect(() => {
     const cancel = () => { pointers.current.clear(); pointer.current = null; gesture.current = null; setActive(null); };
     window.addEventListener('blur', cancel);
@@ -477,7 +541,7 @@ export function TrendBars({ values, label, light = false, unit = 'ч' }: {
     <div className="chart-toolbar">
       <span className="chart-range-label" data-testid="chart-range-label">{`${shortDate(values[from].date)} — ${shortDate(values[to].date)}`}</span>
     </div>
-    <div className="bar-chart" ref={plotRef} data-testid="trend-bars" data-tone={light ? 'light' : 'dark'} role="group" tabIndex={0}
+    <div className="bar-chart" ref={bindPlot} data-testid="trend-bars" data-tone={light ? 'light' : 'dark'} role="group" tabIndex={0}
       aria-label={`${label}: нажмите и удерживайте столбец или используйте стрелки влево и вправо, чтобы увидеть значение.`}
       onPointerDown={event => {
         if (event.pointerType === 'mouse' && event.button !== 0) return;
@@ -538,7 +602,7 @@ export function TrendBars({ values, label, light = false, unit = 'ч' }: {
         }} />
       </div>
       <div className="chart-hit" data-testid="chart-hover-zone" aria-hidden="true" />
-      <ChartTip anchor={active ? { x: active.px, y: active.py } : null} plotRef={plotRef} light={light}>
+      <ChartTip anchor={active ? { x: active.px, y: active.py } : null} plot={plot} light={light}>
         {tipItem && <>
           <div className="chart-tooltip__time">{dateText(tipItem.date, { day: 'numeric', month: 'long', year: 'numeric' })}</div>
           <div className="chart-tooltip__row">

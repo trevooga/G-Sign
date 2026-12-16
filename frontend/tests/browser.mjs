@@ -122,9 +122,25 @@ async function assertExpandedChart(page, section) {
   await expect(plot).toHaveCSS('background-color', 'rgba(0, 0, 0, 0)');
   await expect.poll(async () => (await plot.locator('canvas').first().boundingBox())?.height ?? 0)
     .toBeGreaterThan(page.viewportSize().height * .5);
+  const label = screen.getByTestId('chart-range-label');
+  const initial = await label.innerText();
+  await plot.evaluate(node => {
+    const box = node.getBoundingClientRect();
+    node.dispatchEvent(new WheelEvent('wheel', {
+      ctrlKey: true, deltaY: -115, clientX: box.left + box.width / 2, cancelable: true,
+    }));
+  });
+  await expect(label).not.toHaveText(initial);
+  const zoomed = await label.innerText();
   await screen.getByRole('button', { name: 'Свернуть график' }).click();
   await expect(screen).toHaveCount(0);
   await expect(section).toBeVisible();
+  await expect(section.getByTestId('chart-range-label')).toHaveText(zoomed);
+  // Restore the full range before the subsequent pinch and pointer checks.
+  await section.locator('.chart-plot, .bar-chart').evaluate(node => {
+    node.dispatchEvent(new WheelEvent('wheel', { ctrlKey: true, deltaY: 120, cancelable: true }));
+  });
+  await expect(section.getByTestId('chart-range-label')).toHaveText(initial);
 }
 
 async function assertDarkSurface(locator, label) {
