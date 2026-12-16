@@ -1,8 +1,6 @@
 /* Workout-oriented UI: global add FAB, sport-tinted plan/history cards, plan actions. */
 
-.workspace {
-  padding-bottom: 108px;
-}
+.workspace { min-height: 0; padding-bottom: 20px; }
 
 body:has([role="dialog"]) .add-workout-fab {
   opacity: 0;
@@ -160,11 +158,11 @@ body:has([role="dialog"]) .add-workout-fab {
 
 @media (max-width: 760px) {
   .workspace {
-    padding-bottom: 148px;
+    padding-bottom: calc(80px + var(--safe-bottom));
   }
   .add-workout-fab {
-    right: max(16px, env(safe-area-inset-right, 0px));
-    bottom: calc(84px + env(safe-area-inset-bottom, 0px));
+    right: max(9px, var(--safe-right));
+    bottom: calc(12px + var(--safe-bottom));
     width: 54px;
     height: 54px;
   }
@@ -575,10 +573,6 @@ body:has([role="dialog"]) .add-workout-fab {
 }
 .year-grid .button { flex-direction: column; padding: 12px 2px; text-transform: capitalize; }
 .year-grid small { color: var(--accent-deep); }
-.workspace:has(.overview, .calendar-card) { min-height: 0; padding-bottom: 24px; }
-@media (max-width: 760px) {
-  .workspace:has(.overview, .calendar-card) { padding-bottom: calc(84px + var(--safe-bottom)); }
-}
 .workout-map[data-sport] {
   border-color: color-mix(in srgb, var(--sport-ink) 38%, transparent);
   background: #ffffff09;
@@ -589,12 +583,20 @@ body:has([role="dialog"]) .add-workout-fab {
 .calendar-dot.sport-swimming { background: #74dfcf; }
 .calendar-dot.sport-training { background: #c6a1ed; }
 .calendar-dot.sport-walking { background: #b1d994; }
+/* Reserve a side gutter for the floating action without narrowing individual rows. */
+@media (min-width: 761px) {
+  .shell { padding-right: max(86px, var(--safe-right)); }
+  .add-workout-fab { right: max(15px, var(--safe-right)); }
+}
 @media (max-width: 760px) {
-  .overview .upcoming-actions { padding-right: 56px; }
-  .shell:has(#navigation.nav-hidden) .add-workout-fab { bottom: calc(14px + var(--safe-bottom)); }
-  .page-content:has(.calendar-card) > .fold:last-child { margin-right: 62px; }
+  .shell:has(.add-workout-fab) #navigation {
+    right: calc(max(9px, var(--safe-right)) + 61px);
+    grid-template-columns: 1fr .8fr 1.35fr 1fr 1.05fr;
+  }
+  #navigation a { min-width: 0; font-size: clamp(9px, 2.55vw, 11px); }
 }
 
+.workspace .upcoming-cta { width: 100%; }
 .calendar-grid { grid-template-rows: 20px; grid-auto-rows: 1fr; height: 338px; }
 .calendar-stage { overflow: clip; }
 .calendar-stage .button { -webkit-backdrop-filter: none; backdrop-filter: none; }
@@ -613,7 +615,34 @@ body:has([role="dialog"]) .add-workout-fab {
   :is(.page-content, .dialog, .brand, #navigation) svg.lucide:not(.spin) {
     animation: icon-arrive .36s var(--spring) .06s backwards;
   }
-  .fold-content[data-state=open] { animation: fold-in .34s var(--spring); }
-  .fold-content[data-state=closed] { animation: fold-out .22s ease-in; }
+  .fold-content[data-state=open] { animation: fold-in .36s cubic-bezier(.32,0,.22,1); }
+  .fold-content[data-state=closed] { animation: fold-out .32s cubic-bezier(.4,0,.25,1); }
+  .fold-content:has(.activity-list) { animation-duration: .56s; }
+  .calendar-stage :is(.calendar-grid, .year-grid) > button,
+  .heat-week > .heat-square:not(.heat-pad) {
+    animation: build-cell .28s var(--spring) backwards;
+    animation-delay: var(--cell-delay, 0ms);
+  }
+}
+@keyframes build-cell {
+  from { opacity: .36; scale: .74; translate: 0 5px; }
+  to { opacity: 1; scale: 1; translate: 0 0; }
 }
 @keyframes icon-arrive { from { opacity: 0; scale: .82; } to { opacity: 1; scale: 1; } }
+
+.settings-categories {
+  display: grid;
+  grid-template-columns: 1fr 1.35fr 1fr 1fr;
+  gap: 4px;
+  padding: 4px;
+  border-radius: 24px;
+  background: #ffffff0b;
+  box-shadow: var(--rim);
+}
+.settings-categories .button {
+  min-width: 0;
+  padding: 8px 1px;
+  border-radius: 22px;
+  font-size: clamp(10px, 3vw, 14px);
+}
+.settings-categories ~ section:not([hidden]) { display: grid; gap: 16px; }

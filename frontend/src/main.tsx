@@ -1,4 +1,4 @@
-import { useEffect, useLayoutEffect, useRef, useState } from 'react';
+import { useCallback, useEffect, useLayoutEffect, useRef, useState } from 'react';
 import { createRoot } from 'react-dom/client';
 import { MotionConfig, motion, useReducedMotion } from 'motion/react';
 import { Activity, Dumbbell, LayoutGrid, MoonStar, RefreshCw, Settings2, UserRound, UsersRound } from 'lucide-react';
@@ -52,7 +52,7 @@ function useTelegramTheme() {
       const day = false;
       setLight(day);
       root.dataset.theme = day ? 'light' : 'dark';
-      const background = '#0f1115';
+      const background = '#060909';
       document.querySelector('meta[name=theme-color]')?.setAttribute('content', background);
       if (inTelegram) {
         if (active?.isVersionAtLeast?.('6.9')) active.setHeaderColor?.(background);
@@ -90,7 +90,7 @@ function useTelegramTheme() {
   return light;
 }
 
-function useMobileNav(page: Page) {
+function useMobileNav(page: Page, navigate: (next: Page) => void) {
   const [hidden, setHidden] = useState(false);
   const [editing, setEditing] = useState(false);
   const [mobile, setMobile] = useState(() => matchMedia('(max-width: 760px)').matches);
@@ -144,7 +144,7 @@ function useMobileNav(page: Page) {
     const startSwipe = (event: TouchEvent) => {
       swipe = undefined;
       if (paused() || event.touches.length !== 1 || !(event.target instanceof Element) ||
-        event.target.closest('input, select, textarea, .chart-plot, .heat-overflow')) return;
+        event.target.closest('input, select, textarea, [contenteditable], .chart-section, .heat-scroll, .calendar-stage, .chips, [role=dialog], [role=menu]')) return;
       const { clientX: x, clientY: y } = event.touches[0];
       swipe = { x, y, scroll: window.scrollY };
     };
@@ -153,7 +153,14 @@ function useMobileNav(page: Page) {
       swipe = undefined;
       if (!start || paused() || event.touches.length || Math.abs(window.scrollY - start.scroll) > 8) return;
       const { clientX: x, clientY: y } = event.changedTouches[0];
+      const dx = x - start.x;
       const delta = start.y - y;
+      if (page !== 'settings' && Math.abs(dx) >= 68 && Math.abs(dx) > Math.abs(delta) * 1.7 &&
+          start.x > 20 && start.x < window.innerWidth - 20) {
+        const next = navPages[navPages.indexOf(page) + (dx < 0 ? 1 : -1)];
+        if (next) navigate(next);
+        return;
+      }
       if (Math.abs(delta) >= 45 && Math.abs(delta) > Math.abs(x - start.x) * 1.4) setHidden(delta > 0);
     };
     const cancelSwipe = () => { swipe = undefined; };
@@ -179,7 +186,7 @@ function useMobileNav(page: Page) {
       window.removeEventListener('touchend', endSwipe);
       window.removeEventListener('touchcancel', cancelSwipe);
     };
-  }, [page]);
+  }, [page, navigate]);
   return mobile && (hidden || editing);
 }
 
@@ -189,7 +196,6 @@ function App() {
   const [sleepDate, setSleepDate] = useState('');
   const light = useTelegramTheme();
   const reduced = useReducedMotion();
-  const hidden = useMobileNav(page);
   const nav = useRef<HTMLElement>(null);
   useLayoutEffect(() => {
     const menu = nav.current;
@@ -263,12 +269,13 @@ function App() {
     if (previousPage.current !== page) main.current?.focus({ preventScroll: true });
     previousPage.current = page;
   }, [page]);
-  function navigate(next: Page) {
+  const navigate = useCallback((next: Page) => {
     if (page === next) return;
     scrollPositions.current[page] = window.scrollY;
     history.pushState(null, '', next === 'overview' ? '/' : `#${next}`);
     setPage(next);
-  }
+  }, [page]);
+  const hidden = useMobileNav(page, navigate);
   const openActivity = (activity: ActivityType, path?: string) => setActivity({ activity, path });
   const openPlan = (plan: Plan) => setPlan({ plan, edit: false });
   const editPlan = (plan: Plan) => setPlan({ plan, edit: true });
@@ -328,7 +335,6 @@ function App() {
             {page === 'settings' && <SettingsPage data={current} {...{ revision, change }} back={() => navigate('profile')} />}
           </motion.div>;
         }}</Result>
-        {page !== 'overview' && page !== 'workouts' && <footer><strong>G-Sign</strong><span>Ваши данные после синхронизации с Garmin Connect</span></footer>}
         <KeyboardTools />
       </main>
       {data && plan && (plan.edit ? <PlanEditorDialog key={`edit-${plan.plan.id}`} initial={plan.plan} data={data} change={change} close={() => setPlan(undefined)} />

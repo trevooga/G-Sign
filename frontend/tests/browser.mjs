@@ -415,13 +415,16 @@ try {
   stage('desktop: настройки, режим тренера, coaching и приглашение; FAB скрыт на settings');
   await desktop.getByRole('button', { name: 'Настройки', exact: true }).click();
   await expect(desktop.getByRole('heading', { name: 'Режим аккаунта' })).toBeVisible();
+  await button(desktop, 'Garmin').click();
   await expect(button(desktop, 'Подключить Garmin')).toBeDisabled();
   assert.equal(await desktop.locator('.add-workout-fab').count(), 0, 'global FAB is not rendered on settings');
   await axe(desktop, 'settings');
   await capture(desktop, 'react-settings-desktop');
+  await button(desktop, 'Уведомления').click();
   await desktop.getByLabel('Присылать отчёты в Telegram').uncheck();
   await button(desktop, 'Сохранить настройки').click();
   await expect(desktop.getByText('Настройки сохранены.')).toBeVisible();
+  await button(desktop, 'Аккаунт').click();
   await desktop.getByLabel('Я тренер').check();
   await button(desktop, 'Сохранить режим').click();
   await expect(desktop.getByText('Режим аккаунта сохранён.')).toBeVisible();
@@ -753,6 +756,16 @@ try {
     await mobile.locator('h1').tap();
     await expect(mobile.locator('[role=tooltip].ui-tooltip')).toHaveCount(0);
   }
+  const slide = await touchTools(mobile);
+  for (const [from, to, page] of [[310, 70, 'Сон'], [70, 310, 'Обзор']]) {
+    await slide.down({ x: from, y: 200 });
+    for (let i = 1; i <= 8; i++) {
+      await slide.move({ x: from + (to - from) * i / 8, y: 200 });
+      await delay(16);
+    }
+    await slide.up();
+    await expect(nav(mobile, page)).toHaveAttribute('aria-current', 'page');
+  }
   const mobileMenu = mobile.locator('#navigation');
   await mobile.evaluate(() => window.scrollTo(0, 320));
   await expect(mobileMenu).toHaveClass(/nav-hidden/);
@@ -832,6 +845,9 @@ try {
   await mobile.getByRole('button', { name: 'Настройки', exact: true }).click();
   await expect(mobile.getByRole('heading', { name: 'Режим аккаунта' })).toBeVisible();
   assert.equal(await mobile.locator('.add-workout-fab').count(), 0, 'mobile FAB is hidden on settings');
+  await button(mobile, 'История').click();
+  await expect(mobile.getByRole('heading', { name: 'Загрузить старую историю' })).toBeVisible();
+  await button(mobile, 'Уведомления').click();
   await mobile.getByLabel('Часовой пояс IANA').focus();
   await expect(mobileMenu).toHaveAttribute('inert', '');
   await expect(mobileMenu).toHaveClass(/nav-hidden/);
@@ -982,6 +998,7 @@ try {
   monitor(settings);
   await settings.goto('/#settings');
   await expect(settings.getByRole('heading', { name: 'Всё под вас.' })).toBeVisible();
+  await button(settings, 'Garmin').click();
   await expect(button(settings, 'Подключить Garmin')).toBeEnabled();
   await button(settings, 'Альтернативное подключение Garmin Connect').click();
   await settings.getByLabel('Email Garmin').fill('fixture@example.invalid');

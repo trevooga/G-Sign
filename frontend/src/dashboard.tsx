@@ -62,7 +62,7 @@ export function Calendar({ today, revision, openActivity, openPlan, current }: {
           const start = isoDate(new Date(Date.UTC(year, i, 1)));
           const inMonth = (entry: Plan | Activity) => entry.date.startsWith(start.slice(0, 7));
           const total = plans.filter(inMonth).length + activities.filter(inMonth).length;
-          return <Button key={start} onClick={() => {
+          return <Button key={start} style={{ animationDelay: `${i * 22}ms` }} onClick={() => {
             if (Date.now() < ignoreClick.current) return;
             setAnchor(start);
             setMonthly(true);
@@ -79,7 +79,7 @@ export function Calendar({ today, revision, openActivity, openPlan, current }: {
             ...activities.filter(a => a.date === day).map(a => ({ key: `a${a.id}`, name: a.name, sport: a.type, kind: '' })),
           ];
           const names = events.map(event => event.name).filter(Boolean).join(', ');
-          return <Button key={day} disabled={!query.data} aria-current={day === today ? 'date' : undefined}
+          return <Button key={day} style={{ animationDelay: `${i * 10}ms` }} disabled={!query.data} aria-current={day === today ? 'date' : undefined}
             aria-label={`${dateText(day)} · событий: ${events.length}${names ? ` · ${names}` : ''}`}
             onClick={() => { if (Date.now() >= ignoreClick.current) setSelected(day); }}>
             {Number(day.slice(8))}

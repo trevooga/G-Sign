@@ -7,21 +7,29 @@ type Change = () => Promise<unknown>;
 
 export function SettingsPage({ data, change, back, revision }: { data: Dashboard; change: Change; back: () => void; revision: number }) {
   const [notice, setNotice] = useState('');
+  const categories = ['Аккаунт', 'Уведомления', 'Garmin', 'История'];
+  const [category, setCategory] = useState(0);
   const mode = useResource<{ profile: Profile }>('coaching', revision);
   const key = useRef<HTMLInputElement>(null);
   return <>
     <div><Button onClick={back}>← Профиль</Button></div>
-    <Card title="Режим аккаунта"><Result query={mode}>{({ profile }) =>
-      <Form submit="Сохранить режим" onSubmit={async values => {
-        await api('profile/mode', 'PUT', { trainer: values.has('trainer') });
-        setNotice('Режим аккаунта сохранён.');
-        mode.reload();
-      }}>
-        <label className="check"><input type="checkbox" name="trainer" defaultChecked={profile.trainer} />Я тренер · показывать моих спортсменов</label>
-        <p className="muted text-sm">Переключение меняет вид раздела и не отзывает существующие разрешения.</p>
-      </Form>}</Result>
-    </Card>
-    <div className="overview-columns">
+    <div className="settings-categories" role="group" aria-label="Категории настроек">
+      {categories.map((name, index) => <Button key={name} aria-pressed={category === index}
+        onClick={() => { setCategory(index); setNotice(''); }}>{name}</Button>)}
+    </div>
+    <section hidden={category !== 0}>
+      <Card title="Режим аккаунта"><Result query={mode}>{({ profile }) =>
+        <Form submit="Сохранить режим" onSubmit={async values => {
+          await api('profile/mode', 'PUT', { trainer: values.has('trainer') });
+          setNotice('Режим аккаунта сохранён.');
+          mode.reload();
+        }}>
+          <label className="check"><input type="checkbox" name="trainer" defaultChecked={profile.trainer} />Я тренер · показывать моих спортсменов</label>
+          <p className="muted text-sm">Переключение меняет вид раздела и не отзывает существующие разрешения.</p>
+        </Form>}</Result>
+      </Card>
+    </section>
+    <section hidden={category !== 2}>
       <Card title="Данные Garmin" extra={<span className="pill">{data.status.connected ? 'Подключён' : 'Не подключён'}</span>}>
         <div className="stack">
           <p className="muted">{data.status.demo ? 'В деморежиме ключи не принимаются.' : 'Войдите на сайте Garmin и создайте Personal API Key. Ключ проверяется и хранится в зашифрованном виде.'}</p>
@@ -39,6 +47,9 @@ export function SettingsPage({ data, change, back, revision }: { data: Dashboard
           <p className="muted text-sm">Подключение загружает последние 90 дней. Замена ключа удаляет историю предыдущего подключения.</p>
         </div>
       </Card>
+      <ConnectAccount initial={data.watch_delivery} demo={data.status.demo} revision={revision} change={change} />
+    </section>
+    <section hidden={category !== 1}>
       <Card title="Ваше расписание">
         <Form submit="Сохранить настройки" onSubmit={async values => {
           await api('settings', 'PUT', { timezone: String(values.get('timezone')), notifications: values.has('notifications') });
@@ -51,17 +62,18 @@ export function SettingsPage({ data, change, back, revision }: { data: Dashboard
         <div className="mt-4"><Row title="10:00" detail="Сон, восстановление и план дня" /><Row title="23:00" detail="Активность, тренировки и итоги" /></div>
         <p className="muted text-sm mt-4">Данные обновляются по расписанию даже при отключённых уведомлениях.</p>
       </Card>
-    </div>
-    <ConnectAccount initial={data.watch_delivery} demo={data.status.demo} revision={revision} change={change} />
-    <Card title="Загрузить старую историю">
-      <Form disabled={data.status.demo || data.status.running || !data.status.connected} submit="Загрузить историю с этой даты" onSubmit={async values => {
-        await api('history', 'POST', { start_date: String(values.get('start')) });
-        await change();
-      }}>
-        <p className="muted">Загрузка идёт по месяцам. При лимите Garmin прогресс сохраняется до следующей синхронизации.</p>
-        <Field label="С какой даты вы пользуетесь Garmin?"><input type="date" name="start" min="2000-01-01" max={data.today_date} required /></Field>
-      </Form>
-    </Card>
+    </section>
+    <section hidden={category !== 3}>
+      <Card title="Загрузить старую историю">
+        <Form disabled={data.status.demo || data.status.running || !data.status.connected} submit="Загрузить историю с этой даты" onSubmit={async values => {
+          await api('history', 'POST', { start_date: String(values.get('start')) });
+          await change();
+        }}>
+          <p className="muted">Загрузка идёт по месяцам. При лимите Garmin прогресс сохраняется до следующей синхронизации.</p>
+          <Field label="С какой даты вы пользуетесь Garmin?"><input type="date" name="start" min="2000-01-01" max={data.today_date} required /></Field>
+        </Form>
+      </Card>
+    </section>
     {notice && <p className="notice" role="status">{notice}</p>}
   </>;
 }

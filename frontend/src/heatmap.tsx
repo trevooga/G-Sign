@@ -403,8 +403,8 @@ export function Heatmap({ initial, revision, today }: { initial: ProfileStats; r
                 onPointerCancel={handlePointerCancel}
                 onPointerLeave={handlePointerLeave}
               >
-                {calendar.weeks.map(week => <div className="heat-week" key={week.key}>
-                  {week.days.map(day => {
+                {calendar.weeks.map((week, column) => <div className="heat-week" key={week.key}>
+                  {week.days.map((day, row) => {
                     if (!day.inYear) {
                       return <span key={day.date} className="heat-square heat-pad" aria-hidden="true" />;
                     }
@@ -415,6 +415,7 @@ export function Heatmap({ initial, revision, today }: { initial: ProfileStats; r
                     return <button
                       key={day.date}
                       type="button"
+                      style={{ animationDelay: `${column * 7 + row * 19}ms` }}
                       data-date={day.date}
                       className={`heat-square heat-${level}${isActive ? ' is-active' : ''}`}
                       aria-label={label}

@@ -5,7 +5,7 @@
   color-scheme: dark;
 
   /* Поверхности */
-  --canvas: #0f1115;
+  --canvas: #060909;
   --surface: #16191f;
   --raised: #1c1f27;
   --field: #121519;
@@ -57,9 +57,9 @@
 
   /* Фоновые оттенки (очень сдержанные) */
   --tint-green: #73958e55;
-  --tint-blue: #809ad0ab;
+  --tint-blue: #789fa48c;
   --tint-warm: #df99747d;
-  --tint-mauve: #916f9980;
+  --tint-sage: #9aaa846e;
 }
 
 /* --------------------------------------------------------------------------
@@ -91,9 +91,9 @@ body::before {
   pointer-events: none;
   background:
     radial-gradient(58vmax 46vmax at 24% 12%, var(--tint-green) 0%, rgba(130, 148, 132, 0) 68%),
-    radial-gradient(54vmax 44vmax at 72% 20%, var(--tint-blue) 0%, rgba(104, 122, 134, 0) 70%),
-    radial-gradient(52vmax 46vmax at 74% 73%, var(--tint-warm) 0%, rgba(140, 126, 104, 0) 70%),
-    radial-gradient(48vmax 44vmax at 22% 85%, var(--tint-mauve) 0%, rgba(136, 152, 102, 0) 72%);
+    radial-gradient(47vmax 34vmax at 72% 20%, var(--tint-blue) 0%, rgba(104, 122, 134, 0) 70%),
+    radial-gradient(40vmax 36vmax at 79% 78%, var(--tint-warm) 0%, rgba(140, 126, 104, 0) 70%),
+    radial-gradient(38vmax 32vmax at 24% 82%, var(--tint-sage) 0%, rgba(136, 152, 102, 0) 72%);
   transform: translate3d(0, 0, 0);
   animation: glass-drift 15s ease-in-out infinite alternate;
   will-change: transform;
@@ -1476,7 +1476,7 @@ footer strong {
   width: var(--lens-w);
   height: var(--lens-h);
   transform: translate3d(var(--lens-x), var(--lens-y), 0);
-  transition: transform .36s var(--spring);
+  transition: transform .36s var(--spring), width .36s var(--spring);
   border-radius: 13px;
   background: linear-gradient(145deg,#ffe0c73d,#ffffff12);
   box-shadow: inset 0 1px 1px #ffffff42, inset 0 0 0 1px #ffffff14;
