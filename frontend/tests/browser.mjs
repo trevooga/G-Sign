@@ -1033,6 +1033,54 @@ try {
   await expect(disconnect).toHaveCount(0);
   assert.deepEqual(connection, { available: true, connected: false, pending: false, reason: '' }, 'Garmin session was removed via DELETE');
 
+  stage('mobile: повторные переходы и назначения двух спортсменов');
+  const tabs = await browser.newContext({ baseURL, viewport: { width: 390, height: 844 }, hasTouch: true });
+  await tabs.route('https://telegram.org/js/telegram-web-app.js*', route => route.fulfill({ body: '', contentType: 'application/javascript' }));
+  const coach = { id: 'coach', name: 'Тренер', trainer: true };
+  const clients = ['Первый', 'Второй'].map((name, i) => ({
+    id: i + 1, coach, athlete: { id: String(i + 1), name }, status: 'active',
+  }));
+  const sent = clients.map(({ id }) => ({
+    id, relation_id: id, from_coach: true, status: 'pending', plan: { title: 'План ' + id, date: '2026-12-18', notes: 'Задание ' + id },
+  }));
+  await tabs.route('**/api/coaching', route => route.fulfill({ json: { profile: coach, relationships: clients, assignments: sent } }));
+  await tabs.route('**/api/coaching/relationships/*/notes', route => route.fulfill({ json: { body: '' } }));
+  await tabs.route('**/api/coaching/relationships/*/athlete', route => route.fulfill({ json: { plans: [], activities: [] } }));
+  let summaryRequests = 0;
+  await tabs.route('**/api/training-summary', async route => {
+    summaryRequests++;
+    await delay(650);
+    await route.continue();
+  });
+  const check = await tabs.newPage();
+  monitor(check);
+  await check.goto('/');
+  await check.locator('.widget-steps').waitFor();
+  await nav(check, 'Тренировки').tap();
+  await expect(check.locator('.calendar-card')).toBeVisible();
+  await expect(check.locator('.metrics .metric')).toHaveCount(4);
+  await nav(check, 'Тренер').tap();
+  await expect(check.getByText(/План [12]/)).toHaveCount(0);
+  for (const client of clients) {
+    await check.locator('.relation').filter({ hasText: client.athlete.name }).getByText('Тренировки и записи').tap();
+    const person = check.getByRole('dialog');
+    const group = person.getByRole('button', { name: 'Отправленные тренировки · 1' });
+    await expect(group).toHaveAttribute('aria-expanded', 'false');
+    await group.tap();
+    const entry = person.getByRole('button', { name: new RegExp('План ' + client.id) });
+    await expect(entry).toHaveAttribute('aria-expanded', 'false');
+    await expect(person.getByText('План ' + (3 - client.id), { exact: false })).toHaveCount(0);
+    await entry.tap();
+    await expect(person.getByText('Задание ' + client.id)).toBeVisible();
+    await check.keyboard.press('Escape');
+    await expect(person).toHaveCount(0);
+  }
+  await nav(check, 'Тренировки').tap();
+  await expect(check.locator('.page-content')).toHaveAttribute('data-returning', 'true');
+  await expect(check.locator('.metrics .metric')).toHaveCount(4);
+  assert.equal(summaryRequests, 1);
+  await tabs.close();
+
   assert.deepEqual(failures, [], 'Browser console, page and network errors');
   console.log(`\n✓ G-Sign React UI: все браузерные проверки пройдены (${stages.length} сценариев).`);
   console.log('  Покрыто: тёмная тема, Telegram bridge, обзор/виджеты/tooltip, масштаб жестами + press-only графики, свайп модалок вниз (mouse/touch, armed, heading/chrome), overlay/Escape/фокус, вложенные Confirm, FAB-меню и создание плана, sport-tinted карточки/эмодзи, G-Sign-метка и 12 этапов, свёрнутая карта плана и actions FAB, FIT/completion/удаление, heatmap, coaching, настройки и Garmin MFA, mobile pinch/touch-сценарии.');

@@ -2,7 +2,7 @@ import { createPortal } from 'react-dom';
 import { useEffect, useRef, useState } from 'react';
 import { motion, useReducedMotion } from 'motion/react';
 import { Activity as Pulse, BatteryCharging, CalendarDays, ChevronLeft, ChevronRight, Flame, Footprints, Heart, MoonStar, Settings2, UserRound } from 'lucide-react';
-import { api, useResource, type Activity, type Dashboard, type Day, type Detail, type Plan, type Profile, type ProfileStats } from './api';
+import { api, useResource, type Activity, type Dashboard, type Day, type Detail, type Plan, type Profile, type ProfileStats, type Resource } from './api';
 import { ActivityRow, Sport, sportKey, type OpenActivity } from './activity';
 import { DetailContent, TrendBars, trendDetail } from './charts';
 import { activityLevel, dateText, fmt, hours, isoDate, shiftDate } from './format';
@@ -101,14 +101,13 @@ export function Calendar({ today, revision, openActivity, openPlan, current }: {
   </Card>;
 }
 
-export function SleepPage({ data, date, setDate, period, setPeriod, light, settings, revision }: {
+export function SleepPage({ data, date, setDate, period, setPeriod, light, settings, night, stages }: {
   data: Dashboard; date: string; setDate: (date: string) => void; period: number; setPeriod: (period: number) => void;
-  light: boolean; settings: () => void; revision: number;
+  light: boolean; settings: () => void; night: Resource<Detail>; stages: Resource<Detail>;
 }) {
   const daily = period === 1;
+  const placeholder = <div className="sleep-chart-placeholder skeleton-card" role="status" aria-label="Загрузка графика" />;
   const hasStages = data.watch_delivery.connected || data.status.demo;
-  const night = useResource<Detail>(daily ? `sleep/${date}/detail` : undefined, revision);
-  const stages = useResource<Detail>(daily && hasStages ? `sleep/${date}/stages` : undefined, revision);
   const day = night.data?.day ?? stages.data?.day ?? (date === data.last_sleep?.date ? data.last_sleep : data.days?.find(d => d.date === date));
   const days = new Map(data.days?.map(d => [d.date, d.sleep_seconds]));
   const durationValues = Array.from({ length: period }, (_, i) => {
@@ -128,10 +127,10 @@ export function SleepPage({ data, date, setDate, period, setPeriod, light, setti
         <Metric label="REM" value={hours(day?.rem_seconds)} />
       </div>
       <Card title="Гипнограмма" extra={<span className="pill">{dateText(date)}</span>}>
-        {hasStages ? <Result query={stages}>{detail => <DetailContent key={date} detail={detail} timezone={data.settings.timezone} light={light} />}</Result>
+        {hasStages ? <Result query={stages} pending={placeholder}>{detail => <DetailContent key={date} detail={detail} timezone={data.settings.timezone} light={light} />}</Result>
           : <><p className="muted mb-4">Для фаз сна нужна сессия Garmin Connect.</p><Button onClick={settings}>Подключить Garmin Connect</Button></>}
       </Card>
-      <Card title="Ночные измерения"><Result query={night}>{detail => <DetailContent key={date} detail={detail} timezone={data.settings.timezone} light={light} />}</Result></Card>
+      <Card title="Ночные измерения"><Result query={night} pending={placeholder}>{detail => <DetailContent key={date} detail={detail} timezone={data.settings.timezone} light={light} />}</Result></Card>
       <Card title="Фазы сна — суммарно">{([['Лёгкий сон', 'light_seconds'], ['Глубокий сон', 'deep_seconds'], ['REM', 'rem_seconds'], ['Бодрствование', 'awake_seconds']] as const)
         .map(([label, key]) => <Row key={key} title={label} end={hours(day?.[key])} />)}</Card>
     </> : <>
@@ -149,8 +148,7 @@ export function Identity({ profile }: { profile: Profile }) {
     <div><strong>{name}</strong><p className="muted">{profile.username && profile.name ? `@${profile.username} · ` : ''}{profile.trainer ? 'Тренер' : 'Спортсмен'}</p></div></div>;
 }
 
-export function ProfilePage({ settings, openActivity, revision, today }: { settings: () => void; openActivity: OpenActivity; revision: number; today: string }) {
-  const query = useResource<ProfileStats>('profile', revision);
+export function ProfilePage({ settings, openActivity, revision, today, query }: { query: Resource<ProfileStats>; settings: () => void; openActivity: OpenActivity; revision: number; today: string }) {
   const [copied, setCopied] = useState(0);
   useEffect(() => {
     if (!copied) return;

@@ -1,5 +1,5 @@
-import { useEffect, useState } from 'react';
-import { api, useResource, type Activity, type Assignment, type CoachingData, type Dashboard, type Feedback,
+import { useEffect, useState, type ReactNode } from 'react';
+import { api, useResource, type Activity, type Assignment, type CoachingData, type Resource, type Dashboard, type Feedback,
   type Plan, type Profile, type Relationship } from './api';
 import { ActivityRow, Sport, type OpenActivity } from './activity';
 import { Identity } from './dashboard';
@@ -11,14 +11,13 @@ import { newPlan } from './workout-model';
 type CoachDialog = { kind: 'invite' | 'choose' } | { kind: 'person'; relation: Relationship }
   | { kind: 'offer'; relation: Relationship; plan?: Plan };
 
-export function Coaching({ data, revision, change, openActivity, workouts }: { data: Dashboard; revision: number;
+export function Coaching({ data, query, change, openActivity, workouts }: { data: Dashboard; query: Resource<CoachingData>;
   change: () => Promise<unknown>; openActivity: OpenActivity; workouts: () => void }) {
-  const query = useResource<CoachingData>('coaching', revision);
   const [dialog, setDialog] = useState<CoachDialog>();
   const [notice, setNotice] = useState('');
   const reload = query.reload;
   const close = () => setDialog(undefined);
-  const update = async () => { reload(); await change(); };
+  const update = change;
   useEffect(() => {
     const timer = window.setInterval(() => {
       if (!document.hidden && !document.querySelector('[role="dialog"]')) reload();
@@ -34,7 +33,9 @@ export function Coaching({ data, revision, change, openActivity, workouts }: { d
     const byID = new Map(relationships.map(rel => [rel.id, rel]));
     const assignments = (result.assignments ?? []).filter(item => {
       const rel = byID.get(item.relation_id);
-      return rel && (rel.coach.id === me.id || !['assigned', 'accepted'].includes(item.status));
+      if (!rel) return false;
+      if (rel.coach.id === me.id) return !item.from_coach && item.status === 'pending';
+      return !['assigned', 'accepted'].includes(item.status);
     }).sort((a, b) =>
       `${a.plan.date}${a.plan.time ?? ''}`.localeCompare(`${b.plan.date}${b.plan.time ?? ''}`) || a.id - b.id);
     const decision = async (id: number, accept: boolean) => {
@@ -72,13 +73,13 @@ export function Coaching({ data, revision, change, openActivity, workouts }: { d
         </div>
       </Card>
       {notice && <p role="status" className="notice">{notice}</p>}
-      <section className="stack"><h2>Назначения и предложения</h2>
+      {(!me.trainer || assignments.length > 0) && <section className="stack"><h2>{me.trainer ? 'Входящие предложения' : 'Назначения и предложения'}</h2>
         {!assignments.length && <Card><Empty>Пока нет назначений и предложений.</Empty></Card>}
         {assignments.map(item => {
           const rel = byID.get(item.relation_id);
           return rel && <AssignmentCard key={item.id} {...{ item, rel, me, update, workouts, setNotice }} timezone={data.settings.timezone} />;
         })}
-      </section>
+      </section>}
       {dialog?.kind === 'invite' && <Modal title="Добавить спортсмена" close={close}>
         <Form submit="Отправить приглашение" onSubmit={async values => {
           await api('coaching/invitations', 'POST', { id: String(values.get('id')).trim() }); close(); await update();
@@ -98,6 +99,11 @@ export function Coaching({ data, revision, change, openActivity, workouts }: { d
           }} />
       </Modal>}
       {dialog?.kind === 'person' && <Person plans={data.plans ?? []} key={dialog.relation.id} relation={dialog.relation} coach={me.id === dialog.relation.coach.id}
+        sent={(result.assignments ?? []).filter(item => item.from_coach && item.relation_id === dialog.relation.id)
+          .sort((a, b) => b.id - a.id).map(item =>
+            <Fold key={item.id} title={`${dateText(item.plan.date)} · ${item.plan.title}`}>
+              <AssignmentCard {...{ item, me, update, workouts, setNotice }} rel={dialog.relation} timezone={data.settings.timezone} />
+            </Fold>)}
         close={close} offer={offer} openActivity={openActivity} today={data.today_date} />}
     </>;
   }}</Result>;
@@ -139,7 +145,7 @@ function AssignmentCard({ item, rel, me, update, workouts, timezone, setNotice }
   </Card>;
 }
 
-function Person({ relation, coach, close, offer, openActivity, today, plans }: { plans: Plan[]; relation: Relationship; coach: boolean; close: () => void;
+function Person({ relation, coach, close, offer, openActivity, today, plans, sent }: { sent: ReactNode[]; plans: Plan[]; relation: Relationship; coach: boolean; close: () => void;
   offer: (relationship: Relationship, plan?: Plan) => void; openActivity: OpenActivity; today: string }) {
   const person = coach ? relation.athlete : relation.coach;
   const base = `coaching/relationships/${relation.id}`;
@@ -160,6 +166,9 @@ function Person({ relation, coach, close, offer, openActivity, today, plans }: {
     {!coach && plans.filter(plan => plan.coach_id === relation.coach.id && !plan.completed).map(plan =>
       <Row key={plan.id} title={plan.title} detail={dateText(plan.date)}
         end={<Button onClick={() => offer(relation, plan)}>Предложить изменение</Button>} />)}
+    {coach && <Fold title={`Отправленные тренировки · ${sent.length}`}>
+      {sent.length ? sent : <Empty>Пока нет отправленных тренировок.</Empty>}
+    </Fold>}
     {coach && <Result query={athlete}>{data => {
       const plans = data.plans ?? [];
       const activities = data.activities ?? [];

@@ -23,6 +23,7 @@ export function SettingsPage({ data, change, back, revision }: { data: Dashboard
           await api('profile/mode', 'PUT', { trainer: values.has('trainer') });
           setNotice('Режим аккаунта сохранён.');
           mode.reload();
+          await change();
         }}>
           <label className="check"><input type="checkbox" name="trainer" defaultChecked={profile.trainer} />Я тренер · показывать моих спортсменов</label>
           <p className="muted text-sm">Переключение меняет вид раздела и не отзывает существующие разрешения.</p>

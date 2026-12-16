@@ -627,7 +627,6 @@ body:has([role="dialog"]) .add-workout-fab {
   .calendar-stage :is(.calendar-grid, .year-grid) > button,
   .heat-week > .heat-square:not(.heat-pad) {
     animation: build-cell .28s var(--spring) backwards;
-    animation-delay: var(--cell-delay, 0ms);
   }
 }
 @keyframes build-cell {
@@ -679,3 +678,20 @@ body:has([role="dialog"]) .add-workout-fab {
   12%, 86% { opacity: 1; translate: 0 0; }
 }
 .chart-fade { position: absolute; inset: 0; width: 100%; height: 100%; pointer-events: none; }
+
+/* One entrance per tab. Keep interactions inside the page independently animated. */
+.page-content[data-returning=true] :is(.metrics .metric, .overview .widget, .widgets .widget *, .upcoming-item),
+.page-content > .card, .page-content > .overview-columns > .card,
+.page-content > .profile-hero .identity {
+  animation: none;
+}
+.page-content[data-returning=true] svg.lucide:not(.spin) { animation: none; }
+.page-content .sleep-chart-placeholder {
+  height: calc(53px + clamp(195px, 25dvh, 255px));
+}
+@media (prefers-reduced-motion: no-preference) {
+  .page-content .metrics .metric, .page-content .widgets .widget {
+    animation-duration: .32s;
+    animation-delay: 0s !important;
+  }
+}

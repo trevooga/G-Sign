@@ -3,16 +3,16 @@ import { createRoot } from 'react-dom/client';
 import { MotionConfig, motion, useReducedMotion } from 'motion/react';
 import { Activity, Dumbbell, LayoutGrid, MoonStar, RefreshCw, Settings2, UserRound, UsersRound } from 'lucide-react';
 import { setNonce } from 'get-nonce';
-import { api, telegram, useResource, type Activity as ActivityType, type Dashboard, type Plan, type Status } from './api';
+import { api, telegram, useResource, type Activity as ActivityType, type Dashboard, type Detail, type Plan, type Status, type Summary, type CoachingData, type ProfileStats } from './api';
 import { ActivityDialog } from './activity';
 import { AddWorkoutFab } from './add-workout';
 import { Coaching } from './coaching';
-import { ProfilePage, SleepPage } from './dashboard';
+import { ProfilePage, SleepPage, calendarPath, type CalendarData } from './dashboard';
 import { Overview } from './overview';
 import { dateText } from './format';
 import { SettingsPage } from './garmin';
 import { scrollIntent } from './navigation';
-import { ActionButton, Button, editable, KeyboardTools, Result } from './ui';
+import { ActionButton, Button, editable, KeyboardTools, Result, ReturningTab } from './ui';
 import { PlanDialog, PlanEditorDialog, Workouts } from './workouts';
 import { newPlan } from './workout-model';
 import './styles.css';
@@ -192,9 +192,37 @@ function useMobileNav(page: Page, navigate: (next: Page) => void) {
 }
 
 function App() {
-  const [page, setPage] = useState(readPage);
+  const [requested, setPage] = useState(readPage);
+  const dashboard = useResource<Dashboard>('dashboard?days=30');
+  const data = dashboard.data;
+  const [revision, setRevision] = useState(0);
+  // Keep tab summaries in this session. Slow requests must not move the
+  // planner or unmount the previous page before the next one is ready.
+  const profile = useResource<ProfileStats>(data ? 'profile' : undefined, revision);
+  const coaching = useResource<CoachingData>(data ? 'coaching' : undefined, revision);
+  const summary = useResource<Summary>(data ? 'training-summary' : undefined, revision);
+  const calendar = useResource<CalendarData>(data ? calendarPath(Number(data.today_date.slice(0, 4))) : undefined, revision);
+  const [shown, setShown] = useState(requested);
+  const needed = requested === 'workouts' ? [summary, calendar]
+    : requested === 'coaching' ? [coaching]
+    : requested === 'profile' ? [profile] : [];
+  const waiting = needed.some(resource => resource.data === undefined && !resource.error);
+  const page = waiting ? shown : requested;
+  const [visited, setVisited] = useState<Set<Page>>(() => new Set());
+  useLayoutEffect(() => {
+    if (shown === page) return;
+    setVisited(previous => previous.has(shown) ? previous : new Set(previous).add(shown));
+    setShown(page);
+    if (page === 'coaching') coaching.reload();
+  }, [shown, page, coaching.reload]);
   const [period, setPeriod] = useState(1);
   const [sleepDate, setSleepDate] = useState('');
+  // Fetch Garmin sleep details only after the first visit and retain the chosen night.
+  const date = sleepDate || data?.last_sleep?.date || data?.today_date;
+  const daily = date && period === 1 && (page === 'sleep' || visited.has('sleep'));
+  const night = useResource<Detail>(daily ? `sleep/${date}/detail` : undefined, revision);
+  const stages = useResource<Detail>(daily && (data?.watch_delivery.connected || data?.status.demo)
+    ? `sleep/${date}/stages` : undefined, revision);
   const light = useTelegramTheme();
   const reduced = useReducedMotion();
   const nav = useRef<HTMLElement>(null);
@@ -214,10 +242,7 @@ function App() {
     observer.observe(active);
     return () => observer.disconnect();
   }, [page]);
-  const dashboard = useResource<Dashboard>('dashboard?days=30');
-  const detail = useResource<Dashboard>(page === 'sleep' && period === 7 ? 'dashboard?days=7' : undefined);
-  const data = dashboard.data;
-  const [revision, setRevision] = useState(0);
+  const detail = useResource<Dashboard>(period === 7 ? 'dashboard?days=7' : undefined, revision);
   const [status, setStatus] = useState<Status>();
   const [pollError, setPollError] = useState('');
   const [activity, setActivity] = useState<{ activity: ActivityType; path?: string }>();
@@ -227,14 +252,12 @@ function App() {
   const previousPage = useRef(page);
   const change = async () => {
     dashboard.reload();
-    detail.reload();
     setRevision(n => n + 1);
     setStatus(undefined);
   };
   const activeStatus = status ?? data?.status;
   const needPoll = activeStatus?.running;
   const reload = dashboard.reload;
-  const reloadDetails = detail.reload;
   useEffect(() => {
     if (!needPoll) return;
     const controller = new AbortController();
@@ -247,7 +270,6 @@ function App() {
         setPollError('');
         if (!next.running) {
           reload();
-          reloadDetails();
           setRevision(n => n + 1);
           return;
         }
@@ -259,7 +281,7 @@ function App() {
     };
     timer = window.setTimeout(poll, 1500);
     return () => { controller.abort(); window.clearTimeout(timer); };
-  }, [needPoll, reload, reloadDetails]);
+  }, [needPoll, reload]);
   useEffect(() => {
     const handle = () => { setActivity(undefined); setPlan(undefined); setPage(readPage()); };
     window.addEventListener('popstate', handle);
@@ -271,11 +293,11 @@ function App() {
     previousPage.current = page;
   }, [page]);
   const navigate = useCallback((next: Page) => {
-    if (page === next) return;
+    if (requested === next) return;
     scrollPositions.current[page] = window.scrollY;
     history.pushState(null, '', next === 'overview' ? '/' : `#${next}`);
     setPage(next);
-  }, [page]);
+  }, [page, requested]);
   const hidden = useMobileNav(page, navigate);
   const openActivity = (activity: ActivityType, path?: string) => setActivity({ activity, path });
   const openPlan = (plan: Plan) => setPlan({ plan, edit: false });
@@ -304,7 +326,7 @@ function App() {
         </nav>
         <div className="side-footer"><span className="status-dot" /><div><strong>Garmin Connect</strong></div></div>
       </aside>
-      <main id="main" className="workspace stack" ref={main} tabIndex={-1}>
+      <main aria-busy={waiting} id="main" className="workspace stack" ref={main} tabIndex={-1}>
         <header className="page-header">
           <div key={page} className="page-copy">
             <p className="eyebrow">{data ? dateText(data.today_date, { day: 'numeric', month: 'long', year: 'numeric' }) : 'Garmin Connect'}</p>
@@ -323,20 +345,23 @@ function App() {
         </header>
         {pollError && <p role="alert" className="error">{pollError}</p>}
         <Result query={dashboard}>{value => {
+          if (waiting && requested === shown) {
+            return <div className="skeleton-card" role="status" aria-label="Загрузка раздела" />;
+          }
           const current = { ...value, status: activeStatus ?? value.status };
-          return <motion.div key={page} className="stack page-content" initial={reduced ? false : { opacity: 0, x: slide * 42, y: slide ? 0 : 12 }}
+          return <ReturningTab.Provider value={visited.has(page)}><motion.div key={page} className="stack page-content" data-returning={visited.has(page)} initial={reduced ? false : { opacity: 0, x: slide * 42, y: slide ? 0 : 12 }}
             animate={{ opacity: 1, x: 0, y: 0 }} transition={{ duration: .36, ease: [0.2, 0.7, 0.2, 1] }}>
             {page === 'overview' && <Overview data={current} openPlan={openPlan} onWorkouts={workouts} />}
             {page === 'sleep' && <SleepPage data={period === 1 ? current : {
               ...current, summary: period === 30 ? current.summary : detail.data?.summary ?? { ...current.summary, sleep_seconds: null, hrv: null },
-            }} date={sleepDate || value.last_sleep?.date || value.today_date} setDate={setSleepDate}
-              {...{ period, setPeriod, light, settings, revision }} />}
+            }} date={date ?? value.today_date} setDate={setSleepDate}
+              {...{ period, setPeriod, light, settings, night, stages }} />}
             {page === 'sleep' && period === 7 && detail.error && <div className="stack"><p className="error" role="alert">{detail.error}</p><Button onClick={detail.reload}>Повторить</Button></div>}
-            {page === 'workouts' && <Workouts data={current} {...{ revision, openPlan, editPlan, openActivity, change }} />}
-            {page === 'coaching' && <Coaching data={current} {...{ revision, change, openActivity, workouts }} />}
-            {page === 'profile' && <ProfilePage today={value.today_date} {...{ settings, openActivity, revision }} />}
+            {page === 'workouts' && <Workouts current={calendar} summary={summary} data={current} {...{ revision, openPlan, editPlan, openActivity, change }} />}
+            {page === 'coaching' && <Coaching data={current} query={coaching} {...{ change, openActivity, workouts }} />}
+            {page === 'profile' && <ProfilePage query={profile} today={value.today_date} {...{ settings, openActivity, revision }} />}
             {page === 'settings' && <SettingsPage data={current} {...{ revision, change }} back={() => navigate('profile')} />}
-          </motion.div>;
+          </motion.div></ReturningTab.Provider>;
         }}</Result>
         <KeyboardTools />
       </main>

@@ -1,23 +1,22 @@
 import { useState } from 'react';
 import * as Menu from '@radix-ui/react-dropdown-menu';
 import { Activity as Pulse, BarChart3, CheckCircle2, ChevronRight, Clock3, CloudOff, Copy, Download, MapPin, MoreHorizontal, Pencil, RotateCcw, Send, Trash2 } from 'lucide-react';
-import { api, deleteResource, downloadFit, useResource, type Activity, type Dashboard, type Plan, type Summary } from './api';
+import { api, deleteResource, downloadFit, useResource, type Activity, type Dashboard, type Plan, type Resource, type Summary } from './api';
 import { ActivityHistory, Sport, sportEmoji, sportKey, type OpenActivity } from './activity';
-import { Calendar, calendarPath, type CalendarData } from './dashboard';
+import { Calendar, type CalendarData } from './dashboard';
 import { Publications, WatchDelivery } from './garmin';
 import { dateText, fmt } from './format';
 import { Forecast, PlanEditor, WorkoutPreview } from './plan-editor';
 import { ActionButton, Button, Card, Empty, Field, Form, Metric, Modal, Pager, Result } from './ui';
 
 export type EditPlan = (plan: Plan) => void;
-export function Workouts({ data, revision, openPlan, openActivity, change }: {
+export function Workouts({ data, revision, openPlan, openActivity, change, current, summary }: {
+  current: Resource<CalendarData>; summary: Resource<Summary>;
   data: Dashboard; revision: number; openPlan: EditPlan; editPlan: EditPlan;
   openActivity: OpenActivity; change: () => Promise<unknown>;
 }) {
-  const current = useResource<CalendarData>(calendarPath(Number(data.today_date.slice(0, 4))), revision);
   const month = data.today_date.slice(0, 7);
   const completed = current.data?.activities?.filter(a => a.date.startsWith(month)).length;
-  const summary = useResource<Summary>('training-summary', revision);
   const plans = [...(data.plans ?? [])].sort((a, b) => `${a.date}${a.time ?? ''}`.localeCompare(`${b.date}${b.time ?? ''}`) || a.id - b.id);
   const future = plans.filter(p => p.kind !== 'race' && !p.completed && p.date >= data.today_date);
   const races = plans.filter(p => p.kind === 'race' && !p.completed && p.date >= data.today_date);

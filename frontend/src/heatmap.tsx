@@ -20,11 +20,14 @@ const MS_DAY = 86_400_000;
 const weekdayIndex = (date: string) => (new Date(`${date}T12:00:00Z`).getUTCDay() + 6) % 7;
 const daysBetween = (from: string, to: string) =>
   Math.round((Date.parse(`${to}T12:00:00Z`) - Date.parse(`${from}T12:00:00Z`)) / MS_DAY);
-const longDate = (date: string) => dateText(date, { weekday: 'short', day: 'numeric', month: 'long', year: 'numeric' });
+const dayFormat = new Intl.DateTimeFormat('ru-RU', {
+  weekday: 'short', day: 'numeric', month: 'long', year: 'numeric', timeZone: 'UTC',
+});
+const longDate = (date: string) => dayFormat.format(new Date(`${date}T12:00:00Z`));
 const shortMonth = (date: string) => dateText(date, { month: 'short' }).replace('.', '').replace(/^./, letter => letter.toUpperCase());
 
 type ActiveDay = { date: string; source: 'hover' | 'focus' | 'press'; x?: number; y?: number };
-type GridDay = { date: string; inYear: boolean };
+type GridDay = { date: string; inYear: boolean; label: string; level: number };
 
 export function Heatmap({ initial, revision, today }: { initial: ProfileStats; revision: number; today: string }) {
   const [year, setYear] = useState(initial.year);
@@ -79,7 +82,9 @@ export function Heatmap({ initial, revision, today }: { initial: ProfileStats; r
       const days: GridDay[] = [];
       for (let d = 0; d < 7; d++) {
         const date = shiftDate(gridStart, w * 7 + d);
-        days.push({ date, inYear: date >= first && date <= last });
+        const value = steps.get(date);
+        const label = `${longDate(date)}: ${value == null ? 'нет данных' : `${fmt(value)} шагов`}`;
+        days.push({ date, inYear: date >= first && date <= last, label, level: activityLevel(value) });
       }
       weeks.push({ key: days[0].date, days });
     }
@@ -88,7 +93,7 @@ export function Heatmap({ initial, revision, today }: { initial: ProfileStats; r
       return { key: date, label: shortMonth(date), week: Math.floor(daysBetween(gridStart, date) / 7) };
     });
     return { weeks, months, first, last };
-  }, [year]);
+  }, [year, steps]);
 
   const tabDate = focusDate >= calendar.first && focusDate <= calendar.last
     ? focusDate
@@ -408,9 +413,7 @@ export function Heatmap({ initial, revision, today }: { initial: ProfileStats; r
                     if (!day.inYear) {
                       return <span key={day.date} className="heat-square heat-pad" aria-hidden="true" />;
                     }
-                    const value = steps.get(day.date);
-                    const level = activityLevel(value);
-                    const label = `${longDate(day.date)}: ${value == null ? 'нет данных' : `${fmt(value)} шагов`}`;
+                    const { label, level } = day;
                     const isActive = active?.date === day.date;
                     return <button
                       key={day.date}

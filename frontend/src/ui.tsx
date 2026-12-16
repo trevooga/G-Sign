@@ -2,7 +2,7 @@ import * as Dialog from '@radix-ui/react-dialog';
 import * as Collapsible from '@radix-ui/react-collapsible';
 import { AnimatePresence, animate, motion, useMotionValue, useReducedMotion } from 'motion/react';
 import { ChevronDown, ChevronRight } from 'lucide-react';
-import { useEffect, useRef, useState, type ComponentProps, type FormEvent, type PointerEvent as ReactPointerEvent, type ReactNode } from 'react';
+import { createContext, useContext, useEffect, useRef, useState, type ComponentProps, type FormEvent, type PointerEvent as ReactPointerEvent, type ReactNode } from 'react';
 import { telegram, type Resource } from './api';
 
 export function editable(element: Element | null): element is HTMLElement {
@@ -72,10 +72,10 @@ export function Field({ label, children }: { label: ReactNode; children: ReactNo
 export function Empty({ children = 'Пока нет данных' }: { children?: ReactNode }) {
   return <p className="empty">{children}</p>;
 }
-export function Result<T>({ query, children }: { query: Resource<T>; children: (data: T) => ReactNode }) {
+export function Result<T>({ query, children, pending }: { query: Resource<T>; children: (data: T) => ReactNode; pending?: ReactNode }) {
   return <>
     {query.error && <div className="stack"><p className="error" role="alert">{query.error}</p><Button onClick={query.reload}>Повторить</Button></div>}
-    {query.data !== undefined ? children(query.data) : !query.error && <p className="muted" role="status">Загрузка…</p>}
+    {query.data !== undefined ? children(query.data) : !query.error && (pending ?? <p className="muted" role="status">Загрузка…</p>)}
   </>;
 }
 export function Row({ title, detail, end, onClick, className = '' }: { title: ReactNode; detail?: ReactNode; end?: ReactNode; onClick?: () => void; className?: string }) {
@@ -83,18 +83,21 @@ export function Row({ title, detail, end, onClick, className = '' }: { title: Re
   return onClick ? <button type="button" className={`row row-button ${className}`} onClick={onClick}>{content}<ChevronRight size={17} aria-hidden /></button>
     : <div className={`row ${className}`}>{content}</div>;
 }
+export const ReturningTab = createContext(false);
+
 /** Counts a number up to its real value, skipping the animation for reduced-motion users. */
 export function useCountUp(target: number | null | undefined, duration = 700, delay = 0) {
   const reduced = useReducedMotion();
-  const [display, setDisplay] = useState<number | null>(() => (target == null ? null : 0));
-  const current = useRef(0);
+  const returning = useContext(ReturningTab);
+  const [display, setDisplay] = useState<number | null>(() => target == null ? null : returning || reduced ? target : 0);
+  const current = useRef(display ?? 0);
   useEffect(() => {
     if (target == null) {
       current.current = 0;
       setDisplay(null);
       return;
     }
-    if (reduced) {
+    if (reduced || returning || current.current === target) {
       current.current = target;
       setDisplay(target);
       return;
@@ -116,7 +119,7 @@ export function useCountUp(target: number | null | undefined, duration = 700, de
     };
     frame = requestAnimationFrame(step);
     return () => cancelAnimationFrame(frame);
-  }, [target, reduced, duration, delay]);
+  }, [target, reduced, duration, delay, returning]);
   return display;
 }
 

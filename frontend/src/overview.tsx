@@ -1,5 +1,5 @@
-import { useCountUp } from './ui';
-import { useEffect, useId, useMemo, useState, type ReactNode } from 'react';
+import { ReturningTab, useCountUp } from './ui';
+import { useContext, useEffect, useId, useMemo, useState, type ReactNode } from 'react';
 import * as Tooltip from '@radix-ui/react-tooltip';
 import { motion, useReducedMotion } from 'motion/react';
 import {
@@ -247,7 +247,8 @@ function Widget({ id, title, icon, featured = false, index, ariaLabel, value, ti
 export function Overview({ data, onWorkouts, openPlan }: {
   data: Dashboard; onWorkouts: () => void; openPlan: (p: Plan) => void;
 }) {
-  const reduced = useReducedMotion();
+  const returning = useContext(ReturningTab);
+  const reduced = useReducedMotion() || returning;
 
   const days = useMemo(() => [...(data.days ?? [])].filter(day => day?.date).sort((a, b) => a.date.localeCompare(b.date)), [data.days]);
   const today = data.today ?? days.find(day => day.date === data.today_date);
