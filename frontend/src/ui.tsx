@@ -3,6 +3,7 @@ import * as Collapsible from '@radix-ui/react-collapsible';
 import { AnimatePresence, animate, motion, useMotionValue, useReducedMotion } from 'motion/react';
 import { ChevronDown, ChevronRight } from 'lucide-react';
 import { createContext, useContext, useEffect, useRef, useState, type ComponentProps, type FormEvent, type PointerEvent as ReactPointerEvent, type ReactNode } from 'react';
+import { fmt } from './format';
 import { telegram, type Resource } from './api';
 
 export function editable(element: Element | null): element is HTMLElement {
@@ -132,7 +133,7 @@ function MetricNumber({ value }: { value: ReactNode }) {
   if (count == null || count === target) return <>{value}</>;
   const minutes = Math.round(count);
   return <>{duration ? `${Math.floor(minutes / 60)} ч ${minutes % 60} мин`
-    : count.toLocaleString('ru-RU', { maximumFractionDigits: numeric.split('.')[1]?.length ?? 0 })}</>;
+    : fmt(count, numeric.split('.')[1]?.length ?? 0)}</>;
 }
 
 export function Metric({ label, value, unit, hint, icon, onClick, accent = '' }: { label: string; value: ReactNode; unit?: string; hint?: string; icon?: ReactNode; onClick?: () => void; accent?: string }) {

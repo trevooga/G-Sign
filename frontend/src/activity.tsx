@@ -1,6 +1,6 @@
 import { useState } from 'react';
 import { Activity as Pulse, Bike, ChevronRight, Dumbbell, Footprints, Waves } from 'lucide-react';
-import { api, useResource, type Activity, type Detail, type Feedback, type Plan, type Workout } from './api';
+import { api, useResource, type Activity, type Detail, type Feedback, type Plan, type Resource, type Workout } from './api';
 import { DetailContent } from './charts';
 import { dateText, fmt, hours } from './format';
 import { Button, Empty, Field, Fold, Form, Metric, Modal, Pager, Result } from './ui';
@@ -42,10 +42,11 @@ export function ActivityRow({ activity, onOpen, detail, gSign = false, index = 0
   </button>;
 }
 
-export function ActivityHistory({ openActivity, revision, plans = [] }: { openActivity: OpenActivity; revision: number; plans?: Plan[] }) {
+export function ActivityHistory({ openActivity, revision, plans = [], history90 }: { history90: Resource<Activity[] | null>; openActivity: OpenActivity; revision: number; plans?: Plan[] }) {
   const [range, setRange] = useState('90');
   const [page, setPage] = useState(0);
-  const query = useResource<Activity[] | null>(`activities?days=${range}`, revision);
+  const other = useResource<Activity[] | null>(range === '90' ? undefined : `activities?days=${range}`, revision);
+  const query = range === '90' ? history90 : other;
   return <Fold title="История тренировок">
     <div className="split"><p className="muted">Записанные активности Garmin</p>
       <Field label="Период истории"><select value={range} onChange={event => { setRange(event.target.value); setPage(0); }}>

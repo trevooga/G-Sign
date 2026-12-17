@@ -772,8 +772,15 @@ try {
     await mobile.locator('h1').tap();
     await expect(mobile.locator('[role=tooltip].ui-tooltip')).toHaveCount(0);
   }
+  // The last widget is below the fold. Reveal the auto-hidden navigation first.
+  await mobile.evaluate(() => window.scrollTo(0, 0));
+  await expect(mobile.locator('#navigation')).not.toHaveAttribute('inert', '');
+  await nav(mobile, 'Сон').tap();
+  await expect(nav(mobile, 'Сон')).toHaveAttribute('aria-current', 'page');
+  await expect(mobile.locator('main')).not.toBeFocused();
+  await noHorizontalOverflow(mobile, 'sleep after a single tap');
   const slide = await touchTools(mobile);
-  for (const [from, to, page] of [[310, 70, 'Сон'], [70, 310, 'Обзор']]) {
+  for (const [from, to, page] of [[310, 70, 'Тренировки'], [70, 310, 'Сон'], [70, 310, 'Обзор']]) {
     await slide.down({ x: from, y: 200 });
     for (let i = 1; i <= 8; i++) {
       await slide.move({ x: from + (to - from) * i / 8, y: 200 });
@@ -781,6 +788,10 @@ try {
     }
     await slide.up();
     await expect(nav(mobile, page)).toHaveAttribute('aria-current', 'page');
+    await expect(mobile.locator('#navigation [aria-current]')).toHaveCount(1);
+    const lens = await mobile.locator('.nav-lens').boundingBox();
+    const link = await nav(mobile, page).boundingBox();
+    assert.ok(Math.abs(lens.x - link.x) < 1, 'the active indicator follows the swipe');
   }
   const mobileMenu = mobile.locator('#navigation');
   await mobile.evaluate(() => window.scrollTo(0, 320));
@@ -978,6 +989,14 @@ try {
   await assertNoSliders(mobileEditor, 'mobile plan editor');
   await noHorizontalOverflow(mobile, 'mobile plan editor');
   await dialogFits(mobileEditor, 'mobile plan editor');
+  for (const type of ['date', 'time']) {
+    const input = mobileEditor.locator(`input[type="${type}"]`).first();
+    assert.ok(await input.evaluate(node => {
+      const box = node.getBoundingClientRect();
+      const field = node.parentElement.getBoundingClientRect();
+      return box.left >= field.left - 1 && box.right <= field.right + 1 && box.right <= innerWidth;
+    }), `${type} fits inside its field`);
+  }
   await axe(mobile, 'mobile plan editor');
   await capture(mobile, 'react-plan-editor-mobile');
   await mobile.keyboard.press('Escape');
@@ -1056,7 +1075,17 @@ try {
   monitor(check);
   await check.goto('/');
   await check.locator('.widget-steps').waitFor();
+  await check.evaluate(() => {
+    window.maxTabWidth = 0;
+    const until = performance.now() + 1200;
+    function sample() {
+      window.maxTabWidth = Math.max(window.maxTabWidth, document.documentElement.scrollWidth);
+      if (performance.now() < until) requestAnimationFrame(sample);
+    }
+    sample();
+  });
   await nav(check, 'Тренировки').tap();
+  await expect(nav(check, 'Тренировки')).toHaveAttribute('aria-current', 'page');
   await expect(check.locator('.calendar-card')).toBeVisible();
   await expect(check.locator('.metrics .metric')).toHaveCount(4);
   await nav(check, 'Тренер').tap();
@@ -1079,6 +1108,7 @@ try {
   await expect(check.locator('.page-content')).toHaveAttribute('data-returning', 'true');
   await expect(check.locator('.metrics .metric')).toHaveCount(4);
   assert.equal(summaryRequests, 1);
+  assert.equal(await check.evaluate(() => window.maxTabWidth), 390);
   await tabs.close();
 
   assert.deepEqual(failures, [], 'Browser console, page and network errors');

@@ -695,3 +695,36 @@ body:has([role="dialog"]) .add-workout-fab {
     animation-delay: 0s !important;
   }
 }
+
+/* Bound horizontal page motion without creating a second scroll container. */
+html, body, #root { max-width: 100%; overflow-x: clip; overscroll-behavior-x: none; }
+#main:focus { outline: none; }
+#navigation a {
+  touch-action: manipulation;
+  -webkit-tap-highlight-color: transparent;
+  -webkit-touch-callout: none;
+  -webkit-user-select: none;
+  user-select: none;
+}
+@media (hover: none), (pointer: coarse) {
+  #navigation a:not([aria-current]):hover { background: transparent; box-shadow: none; color: #c1c6ce; }
+}
+.field { grid-template-columns: minmax(0, 1fr); max-width: 100%; }
+input:is([type=date], [type=time], [type=month]) {
+  display: block;
+  box-sizing: border-box;
+  min-width: 0;
+  max-width: 100%;
+  width: 100%;
+}
+@supports (-webkit-touch-callout: none) {
+  input:is([type=date], [type=time], [type=month]) { -webkit-appearance: none; appearance: none; }
+  input::-webkit-date-and-time-value { text-align: left; margin: 0; min-width: 0; }
+}
+.sleep-period > .field { flex: 1 1 150px; max-width: 205px; }
+.calendar-controls input[type=month] { width: auto; flex: 1 1 0; }
+@media (max-width: 760px) {
+  .form-grid { grid-template-columns: minmax(0, 1fr); }
+  .workspace .field input, .dialog .field input, .dialog .field select, .dialog .field textarea { font-size: 16px; }
+  .sleep-period > .field { max-width: 100%; }
+}

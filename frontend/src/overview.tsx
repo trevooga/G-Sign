@@ -152,7 +152,15 @@ function Sparkline({ id, values, color }: { id: string; values: (number | null |
   );
 }
 
-function ProgressRing({ percent, reduced, label }: { percent: number | null; reduced: boolean | null; label: string }) {
+// Isolate animation frames from the dashboard, tooltips and SVG trees.
+function Counter({ value, delay, duration = 700, sleep = false }: { value?: number | null; delay: number; duration?: number; sleep?: boolean }) {
+  const count = useCountUp(value, duration, delay);
+  return <>{sleep && count != null ? hours(count * 60) : fmt(count)}</>;
+}
+
+function ProgressRing({ percent, reduced }: { percent: number | null; reduced: boolean | null }) {
+  const count = useCountUp(percent, 800, 100);
+  const label = count == null ? '—' : `${Math.round(count)}%`;
   const gradient = useId().replace(/[^a-zA-Z0-9_-]/g, '');
   const [ready, setReady] = useState(false);
   useEffect(() => {
@@ -269,16 +277,7 @@ export function Overview({ data, onWorkouts, openPlan }: {
   const hrvValue = night?.hrv ?? today?.hrv ?? null;
   const hrvDate = night?.date ?? data.today_date;
 
-  const stepsCount = useCountUp(today?.steps ?? null, 800, 100);
-  const sleepCount = useCountUp(sleepSeconds == null ? null : Math.round(sleepSeconds / 60), 700, 160);
-  const batteryCount = useCountUp(today?.body_battery ?? null, 700, 200);
-  const avgHrCount = useCountUp(today?.average_hr ?? null, 700, 240);
-  const restingHrCount = useCountUp(today?.resting_hr ?? null, 700, 280);
-  const caloriesCount = useCountUp(today?.calories ?? null, 700, 320);
-  const hrvCount = useCountUp(hrvValue, 700, 360);
-
   const stepsPct = today?.steps == null ? null : Math.min(100, Math.round(today.steps / STEP_GOAL * 100));
-  const stepsPctCount = stepsCount == null ? null : Math.min(100, stepsCount / STEP_GOAL * 100);
   const stepsText = today?.steps == null ? 'нет данных' : `${fmt(today.steps)} ${stepsWord(today.steps)}`;
   const sleepText = sleepSeconds == null ? 'нет данных' : hours(sleepSeconds);
 
@@ -319,10 +318,10 @@ export function Overview({ data, onWorkouts, openPlan }: {
             }}>
             <span className="widget-featured-main">
               <span className="widget-featured-copy">
-                <span className="widget-value">{fmt(stepsCount)}<span className="widget-unit">{today?.steps == null ? 'шагов' : stepsWord(today.steps)}</span></span>
+                <span className="widget-value"><Counter value={today?.steps} duration={800} delay={100} /><span className="widget-unit">{today?.steps == null ? 'шагов' : stepsWord(today.steps)}</span></span>
                 <span className="widget-caption">{stepsPct == null ? 'Нет данных за сегодня' : `${stepsPct}% от 10 000 шагов`}</span>
               </span>
-              <ProgressRing percent={stepsPct} reduced={reduced} label={stepsPctCount == null ? '—' : `${Math.round(stepsPctCount)}%`} />
+              <ProgressRing percent={stepsPct} reduced={reduced} />
             </span>
             <span className="widget-visual">
               <span className="widget-bars widget-bars-steps" aria-hidden="true">
@@ -346,7 +345,7 @@ export function Overview({ data, onWorkouts, openPlan }: {
               avg: avgSleep == null ? undefined : `Среднее за ${historyLabel} — ${hours(Math.round(avgSleep))}.`,
               phases: SLEEP_PHASES.map(phase => ({ label: phase.label, value: hours(night?.[phase.key]), color: phase.color })),
             }}>
-            <span className="widget-value">{sleepCount == null ? '—' : hours(sleepCount * 60)}</span>
+            <span className="widget-value"><Counter value={sleepSeconds == null ? null : Math.round(sleepSeconds / 60)} delay={160} sleep /></span>
             <span className="widget-caption">{sleepScore == null ? 'Нет данных о сне' : `Оценка сна ${fmt(sleepScore)} / 100`}</span>
             <span className="widget-visual"><SleepBar day={night} /></span>
           </Widget>
@@ -361,7 +360,7 @@ export function Overview({ data, onWorkouts, openPlan }: {
               note: 'Заряд восстановления: 0 — истощение, 100 — полный заряд.',
               avg: avgBattery == null ? undefined : `Среднее за ${historyLabel} — ${fmt(avgBattery)} из 100.`,
             }}>
-            <span className="widget-value">{fmt(batteryCount)}<span className="widget-unit">/ 100</span></span>
+            <span className="widget-value"><Counter value={today?.body_battery} delay={200} /><span className="widget-unit">/ 100</span></span>
             <span className="widget-caption">{today?.body_battery == null ? 'Нет данных за сегодня' : 'Заряд на сейчас'}</span>
             <span className="widget-visual">
               <span className="widget-battery" aria-hidden="true">
@@ -383,7 +382,7 @@ export function Overview({ data, onWorkouts, openPlan }: {
               note: 'Средняя частота пульса за день по измерениям Garmin.',
               avg: avgAverageHr == null ? undefined : `Среднее за ${historyLabel} — ${fmt(avgAverageHr)} уд/мин.`,
             }}>
-            <span className="widget-value">{fmt(avgHrCount)}<span className="widget-unit">уд/мин</span></span>
+            <span className="widget-value"><Counter value={today?.average_hr} delay={240} /><span className="widget-unit">уд/мин</span></span>
             <span className="widget-caption">По дневным измерениям</span>
             <span className="widget-visual"><Sparkline id="average-hr" values={avgHrSeries} color={TONES.averageHr} /></span>
           </Widget>
@@ -398,7 +397,7 @@ export function Overview({ data, onWorkouts, openPlan }: {
               note: 'Пульс в покое — базовый показатель восстановления.',
               avg: avgRestingHr == null ? undefined : `Среднее за ${historyLabel} — ${fmt(avgRestingHr)} уд/мин.`,
             }}>
-            <span className="widget-value">{fmt(restingHrCount)}<span className="widget-unit">уд/мин</span></span>
+            <span className="widget-value"><Counter value={today?.resting_hr} delay={280} /><span className="widget-unit">уд/мин</span></span>
             <span className="widget-caption">Утреннее значение</span>
             <span className="widget-visual"><Sparkline id="resting-hr" values={restingHrSeries} color={TONES.restingHr} /></span>
           </Widget>
@@ -413,7 +412,7 @@ export function Overview({ data, onWorkouts, openPlan }: {
               note: 'Расход энергии за сегодня по данным Garmin.',
               avg: avgCalories == null ? undefined : `Среднее за ${historyLabel} — ${fmt(avgCalories)} ккал.`,
             }}>
-            <span className="widget-value">{fmt(caloriesCount)}<span className="widget-unit">ккал</span></span>
+            <span className="widget-value"><Counter value={today?.calories} delay={320} /><span className="widget-unit">ккал</span></span>
             <span className="widget-caption">Расход за сегодня</span>
             <span className="widget-visual">
               {calorieBars.some(value => value != null) ? (
@@ -437,7 +436,7 @@ export function Overview({ data, onWorkouts, openPlan }: {
               note: 'Вариабельность сердечного ритма ночью — показатель восстановления.',
               avg: avgHrv == null ? undefined : `Среднее за ${historyLabel} — ${fmt(avgHrv)} мс.`,
             }}>
-            <span className="widget-value">{fmt(hrvCount)}<span className="widget-unit">мс</span></span>
+            <span className="widget-value"><Counter value={hrvValue} delay={360} /><span className="widget-unit">мс</span></span>
             <span className="widget-caption">{`Ночь ${shortDate(hrvDate)}`}</span>
             <span className="widget-visual"><Sparkline id="hrv" values={hrvSeries} color={TONES.hrv} /></span>
           </Widget>

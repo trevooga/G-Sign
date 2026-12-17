@@ -1,5 +1,13 @@
-export const fmt = (value: number | null | undefined, digits = 0) =>
-  value == null ? '—' : value.toLocaleString('ru-RU', { maximumFractionDigits: digits });
+const numbers = new Map<number, Intl.NumberFormat>();
+export function fmt(value: number | null | undefined, digits = 0) {
+  if (value == null) return '—';
+  let formatter = numbers.get(digits);
+  if (!formatter) {
+    formatter = new Intl.NumberFormat('ru-RU', { maximumFractionDigits: digits });
+    numbers.set(digits, formatter);
+  }
+  return formatter.format(value);
+}
 
 export function hours(seconds: number | null | undefined) {
   if (seconds == null) return '—';
@@ -13,8 +21,10 @@ export const shiftDate = (date: string, days: number) => {
   value.setUTCDate(value.getUTCDate() + days);
   return isoDate(value);
 };
-export const dateText = (date: string, options: Intl.DateTimeFormatOptions = { day: 'numeric', month: 'long' }) =>
-  new Intl.DateTimeFormat('ru-RU', { ...options, timeZone: 'UTC' }).format(new Date(`${date}T12:00:00Z`));
+const calendarDate = new Intl.DateTimeFormat('ru-RU', { day: 'numeric', month: 'long', timeZone: 'UTC' });
+export const dateText = (date: string, options?: Intl.DateTimeFormatOptions) =>
+  (options ? new Intl.DateTimeFormat('ru-RU', { ...options, timeZone: 'UTC' }) : calendarDate)
+    .format(new Date(`${date}T12:00:00Z`));
 export const clock = (seconds: number) => {
   const total = Math.max(0, Math.round(seconds));
   const prefix = total >= 3600 ? `${Math.floor(total / 3600)}:` : '';

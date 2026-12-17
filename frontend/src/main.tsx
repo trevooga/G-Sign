@@ -44,22 +44,20 @@ const readPage = (): Page => {
 };
 
 function useTelegramTheme() {
-  const [light, setLight] = useState(false);
+  const light = false;
   useEffect(() => {
     const active = telegram();
     const root = document.documentElement;
+    const inTelegram = !!active?.initData;
+    root.dataset.theme = 'dark';
+    const background = '#060909';
+    document.querySelector('meta[name=theme-color]')?.setAttribute('content', background);
+    if (inTelegram) {
+      if (active?.isVersionAtLeast?.('6.9')) active.setHeaderColor?.(background);
+      if (active?.isVersionAtLeast?.('6.1')) active.setBackgroundColor?.(background);
+      if (active?.isVersionAtLeast?.('7.10')) active.setBottomBarColor?.(background);
+    }
     const update = () => {
-      const inTelegram = !!active?.initData;
-      const day = false;
-      setLight(day);
-      root.dataset.theme = day ? 'light' : 'dark';
-      const background = '#060909';
-      document.querySelector('meta[name=theme-color]')?.setAttribute('content', background);
-      if (inTelegram) {
-        if (active?.isVersionAtLeast?.('6.9')) active.setHeaderColor?.(background);
-        if (active?.isVersionAtLeast?.('6.1')) active.setBackgroundColor?.(background);
-        if (active?.isVersionAtLeast?.('7.10')) active.setBottomBarColor?.(background);
-      }
       for (const edge of ['top', 'left', 'right', 'bottom'] as const) {
         const inset = (active?.safeAreaInset?.[edge] ?? 0) + (active?.contentSafeAreaInset?.[edge] ?? 0);
         root.style.setProperty(`--tg-inset-${edge}`, `${Math.max(0, inset)}px`);
@@ -79,12 +77,16 @@ function useTelegramTheme() {
     }
     update();
     window.visualViewport?.addEventListener('resize', update);
-    window.visualViewport?.addEventListener('scroll', update);
+    // Visual viewport scroll events only affect keyboard offsets.
+    const syncKeyboard = () => {
+      if (editable(document.activeElement)) update();
+    };
+    window.visualViewport?.addEventListener('scroll', syncKeyboard);
     window.addEventListener('resize', update);
     return () => {
       events.forEach(event => active?.offEvent?.(event, update));
       window.visualViewport?.removeEventListener('resize', update);
-      window.visualViewport?.removeEventListener('scroll', update);
+      window.visualViewport?.removeEventListener('scroll', syncKeyboard);
       window.removeEventListener('resize', update);
     };
   }, []);
@@ -145,7 +147,7 @@ function useMobileNav(page: Page, navigate: (next: Page) => void) {
     const startSwipe = (event: TouchEvent) => {
       swipe = undefined;
       if (paused() || event.touches.length !== 1 || !(event.target instanceof Element) ||
-        event.target.closest('input, select, textarea, [contenteditable], .chart-section, .heat-scroll, .calendar-stage, .chips, [role=dialog], [role=menu]')) return;
+        event.target.closest('nav, input, select, textarea, [contenteditable], .chart-plot, .bar-chart, .heat-scroll, .calendar-stage, [role=dialog], [role=menu]')) return;
       const { clientX: x, clientY: y } = event.touches[0];
       swipe = { x, y, scroll: window.scrollY };
     };
@@ -191,40 +193,18 @@ function useMobileNav(page: Page, navigate: (next: Page) => void) {
   return mobile && (hidden || editing);
 }
 
-function App() {
-  const [requested, setPage] = useState(readPage);
-  const dashboard = useResource<Dashboard>('dashboard?days=30');
-  const data = dashboard.data;
-  const [revision, setRevision] = useState(0);
-  // Keep tab summaries in this session. Slow requests must not move the
-  // planner or unmount the previous page before the next one is ready.
-  const profile = useResource<ProfileStats>(data ? 'profile' : undefined, revision);
-  const coaching = useResource<CoachingData>(data ? 'coaching' : undefined, revision);
-  const summary = useResource<Summary>(data ? 'training-summary' : undefined, revision);
-  const calendar = useResource<CalendarData>(data ? calendarPath(Number(data.today_date.slice(0, 4))) : undefined, revision);
-  const [shown, setShown] = useState(requested);
-  const needed = requested === 'workouts' ? [summary, calendar]
-    : requested === 'coaching' ? [coaching]
-    : requested === 'profile' ? [profile] : [];
-  const waiting = needed.some(resource => resource.data === undefined && !resource.error);
-  const page = waiting ? shown : requested;
-  const [visited, setVisited] = useState<Set<Page>>(() => new Set());
-  useLayoutEffect(() => {
-    if (shown === page) return;
-    setVisited(previous => previous.has(shown) ? previous : new Set(previous).add(shown));
-    setShown(page);
-    if (page === 'coaching') coaching.reload();
-  }, [shown, page, coaching.reload]);
-  const [period, setPeriod] = useState(1);
-  const [sleepDate, setSleepDate] = useState('');
-  // Fetch Garmin sleep details only after the first visit and retain the chosen night.
-  const date = sleepDate || data?.last_sleep?.date || data?.today_date;
-  const daily = date && period === 1 && (page === 'sleep' || visited.has('sleep'));
-  const night = useResource<Detail>(daily ? `sleep/${date}/detail` : undefined, revision);
-  const stages = useResource<Detail>(daily && (data?.watch_delivery.connected || data?.status.demo)
-    ? `sleep/${date}/stages` : undefined, revision);
-  const light = useTelegramTheme();
-  const reduced = useReducedMotion();
+// Only keyboard navigation needs a focusable landmark. A permanent tabindex
+// makes taps on otherwise non-interactive text focus the entire page in WebKit.
+function focusContent(preventScroll = false) {
+  const main = document.getElementById('main');
+  if (!main) return;
+  main.tabIndex = -1;
+  main.addEventListener('blur', () => main.removeAttribute('tabindex'), { once: true });
+  main.focus({ preventScroll });
+}
+
+// Scrolling and keyboard visibility should only render the navigation.
+function Navigation({ page, navigate }: { page: Page; navigate: (next: Page) => void }) {
   const nav = useRef<HTMLElement>(null);
   useLayoutEffect(() => {
     const menu = nav.current;
@@ -242,14 +222,97 @@ function App() {
     observer.observe(active);
     return () => observer.disconnect();
   }, [page]);
+  const hidden = useMobileNav(page, navigate);
+  useEffect(() => {
+    const menu = nav.current;
+    if (!menu) return;
+    // Commit a tap on release in WKWebView, before its synthetic hover/click.
+    // Keep native links for keyboard, mouse and assistive technologies.
+    let tap: { key: Page; x: number; y: number } | undefined;
+    const start = (event: TouchEvent) => {
+      tap = undefined;
+      const link = event.target instanceof Element ? event.target.closest('a') : null;
+      const key = navPages.find(item => item === link?.dataset.page);
+      if (!key || event.touches.length !== 1) return;
+      const touch = event.touches[0];
+      tap = { key, x: touch.clientX, y: touch.clientY };
+    };
+    const end = (event: TouchEvent) => {
+      const origin = tap;
+      tap = undefined;
+      if (!origin || event.touches.length || !event.cancelable) return;
+      const touch = event.changedTouches[0];
+      if (Math.hypot(touch.clientX - origin.x, touch.clientY - origin.y) > 12) return;
+      event.preventDefault();
+      navigate(origin.key);
+    };
+    menu.addEventListener('touchstart', start, { passive: true });
+    menu.addEventListener('touchend', end, { passive: false });
+    return () => {
+      menu.removeEventListener('touchstart', start);
+      menu.removeEventListener('touchend', end);
+    };
+  }, [navigate]);
+  return <aside className="sidebar">
+    <nav ref={nav} id="navigation" aria-label="Разделы" className={hidden ? 'nav-hidden' : ''} inert={hidden}>
+      <i aria-hidden className="nav-lens" />
+      {navPages.map(key => {
+        const item = pages[key], Icon = item.icon;
+        return <a key={key} data-page={key} href={key === 'overview' ? '/' : `#${key}`} aria-current={(page === 'settings' ? 'profile' : page) === key ? 'page' : undefined}
+          onClick={e => {
+            if (e.metaKey || e.ctrlKey || e.shiftKey || e.altKey) return;
+            e.preventDefault();
+            navigate(key);
+            if (e.detail === 0) focusContent(true);
+          }}>
+          <Icon size={20} aria-hidden /><span>{item.name}</span>
+        </a>;
+      })}
+    </nav>
+    <div className="side-footer"><span className="status-dot" /><div><strong>Garmin Connect</strong></div></div>
+  </aside>;
+}
+
+function App() {
+  const [page, setPage] = useState(readPage);
+  const dashboard = useResource<Dashboard>('dashboard?days=30');
+  const data = dashboard.data;
+  const [revision, setRevision] = useState(0);
+  // Warm the main tab resources in parallel. Navigation never waits on a request.
+  const profile = useResource<ProfileStats>(data ? 'profile' : undefined, revision);
+  const coaching = useResource<CoachingData>(data ? 'coaching' : undefined, revision);
+  const summary = useResource<Summary>(data ? 'training-summary' : undefined, revision);
+  const calendar = useResource<CalendarData>(data ? calendarPath(Number(data.today_date.slice(0, 4))) : undefined, revision);
+  const needed = page === 'workouts' ? [summary, calendar]
+    : page === 'coaching' ? [coaching]
+    : page === 'profile' ? [profile] : [];
+  const waiting = needed.some(resource => resource.data === undefined && !resource.error);
+  const previousPage = useRef(page);
+  const [visited, setVisited] = useState<Set<Page>>(() => new Set());
+  const [period, setPeriod] = useState(1);
+  const [sleepDate, setSleepDate] = useState('');
+  // Start the two latest-night requests after the initial overview has painted.
+  const date = sleepDate || data?.last_sleep?.date || data?.today_date;
+  const [warm, setWarm] = useState(false);
+  useEffect(() => {
+    if (!date || warm) return;
+    const timer = window.setTimeout(() => setWarm(true), 650);
+    return () => window.clearTimeout(timer);
+  }, [date, warm]);
+  const daily = date && period === 1 && (warm || page === 'sleep' || visited.has('sleep'));
+  const history90 = useResource<ActivityType[] | null>(
+    data && (warm || page === 'workouts' || visited.has('workouts')) ? 'activities?days=90' : undefined, revision);
+  const night = useResource<Detail>(daily ? `sleep/${date}/detail` : undefined, revision);
+  const stages = useResource<Detail>(daily && (data?.watch_delivery.connected || data?.status.demo)
+    ? `sleep/${date}/stages` : undefined, revision);
+  const light = useTelegramTheme();
+  const reduced = useReducedMotion();
   const detail = useResource<Dashboard>(period === 7 ? 'dashboard?days=7' : undefined, revision);
   const [status, setStatus] = useState<Status>();
   const [pollError, setPollError] = useState('');
   const [activity, setActivity] = useState<{ activity: ActivityType; path?: string }>();
   const [plan, setPlan] = useState<{ plan: Plan; edit: boolean }>();
-  const main = useRef<HTMLElement>(null);
   const scrollPositions = useRef<Partial<Record<Page, number>>>({});
-  const previousPage = useRef(page);
   const change = async () => {
     dashboard.reload();
     setRevision(n => n + 1);
@@ -288,17 +351,19 @@ function App() {
     return () => window.removeEventListener('popstate', handle);
   }, []);
   useLayoutEffect(() => {
-    window.scrollTo(0, scrollPositions.current[page] ?? 0);
-    if (previousPage.current !== page) main.current?.focus({ preventScroll: true });
+    const previous = previousPage.current;
     previousPage.current = page;
-  }, [page]);
+    if (previous === page) return;
+    window.scrollTo(0, scrollPositions.current[page] ?? 0);
+    if (!visited.has(previous)) setVisited(old => new Set(old).add(previous));
+    if (page === 'coaching' && coaching.data) coaching.reload();
+  }, [page, visited, coaching.reload, coaching.data]);
   const navigate = useCallback((next: Page) => {
-    if (requested === next) return;
+    if (page === next) return;
     scrollPositions.current[page] = window.scrollY;
     history.pushState(null, '', next === 'overview' ? '/' : `#${next}`);
     setPage(next);
-  }, [page, requested]);
-  const hidden = useMobileNav(page, navigate);
+  }, [page]);
   const openActivity = (activity: ActivityType, path?: string) => setActivity({ activity, path });
   const openPlan = (plan: Plan) => setPlan({ plan, edit: false });
   const editPlan = (plan: Plan) => setPlan({ plan, edit: true });
@@ -308,25 +373,12 @@ function App() {
   const slide = page === 'settings' || previousPage.current === 'settings' ? 0
     : Math.sign(navPages.indexOf(page) - navPages.indexOf(previousPage.current));
   return <>
-    <a className="skip-link" href="#main" onClick={event => { event.preventDefault(); main.current?.focus(); }}>К содержанию</a>
+    <a className="skip-link" href="#main" onClick={event => { event.preventDefault(); focusContent(); }}>К содержанию</a>
     <div className="shell">
       <a className="brand" href="/" onClick={e => { e.preventDefault(); navigate('overview'); }} title="На главную">
         <span className="brand-mark"><Activity aria-hidden size={22} /></span><strong>G-Sign</strong>{data?.status.demo && <span className="demo-tag" title="Пример данных Garmin без подключения аккаунта">Демо</span>}</a>
-      <aside className="sidebar">
-        <nav ref={nav} id="navigation" aria-label="Разделы" className={hidden ? 'nav-hidden' : ''} inert={hidden}>
-
-          <i aria-hidden className="nav-lens" />
-          {navPages.map(key => {
-            const item = pages[key], Icon = item.icon;
-            return <a key={key} href={key === 'overview' ? '/' : `#${key}`} aria-current={(page === 'settings' ? 'profile' : page) === key ? 'page' : undefined}
-              onClick={e => { if (!e.metaKey && !e.ctrlKey && !e.shiftKey && !e.altKey) { e.preventDefault(); navigate(key); } }}>
-              <Icon size={20} aria-hidden /><span>{item.name}</span>
-            </a>;
-          })}
-        </nav>
-        <div className="side-footer"><span className="status-dot" /><div><strong>Garmin Connect</strong></div></div>
-      </aside>
-      <main aria-busy={waiting} id="main" className="workspace stack" ref={main} tabIndex={-1}>
+      <Navigation page={page} navigate={navigate} />
+      <main aria-busy={waiting} id="main" className="workspace stack">
         <header className="page-header">
           <div key={page} className="page-copy">
             <p className="eyebrow">{data ? dateText(data.today_date, { day: 'numeric', month: 'long', year: 'numeric' }) : 'Garmin Connect'}</p>
@@ -345,7 +397,7 @@ function App() {
         </header>
         {pollError && <p role="alert" className="error">{pollError}</p>}
         <Result query={dashboard}>{value => {
-          if (waiting && requested === shown) {
+          if (waiting) {
             return <div className="skeleton-card" role="status" aria-label="Загрузка раздела" />;
           }
           const current = { ...value, status: activeStatus ?? value.status };
@@ -357,10 +409,10 @@ function App() {
             }} date={date ?? value.today_date} setDate={setSleepDate}
               {...{ period, setPeriod, light, settings, night, stages }} />}
             {page === 'sleep' && period === 7 && detail.error && <div className="stack"><p className="error" role="alert">{detail.error}</p><Button onClick={detail.reload}>Повторить</Button></div>}
-            {page === 'workouts' && <Workouts current={calendar} summary={summary} data={current} {...{ revision, openPlan, editPlan, openActivity, change }} />}
+            {page === 'workouts' && <Workouts history90={history90} current={calendar} summary={summary} data={current} {...{ revision, openPlan, editPlan, openActivity, change }} />}
             {page === 'coaching' && <Coaching data={current} query={coaching} {...{ change, openActivity, workouts }} />}
             {page === 'profile' && <ProfilePage query={profile} today={value.today_date} {...{ settings, openActivity, revision }} />}
-            {page === 'settings' && <SettingsPage data={current} {...{ revision, change }} back={() => navigate('profile')} />}
+            {page === 'settings' && <SettingsPage mode={coaching} data={current} {...{ revision, change }} back={() => navigate('profile')} />}
           </motion.div></ReturningTab.Provider>;
         }}</Result>
         <KeyboardTools />

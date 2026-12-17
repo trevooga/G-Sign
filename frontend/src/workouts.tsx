@@ -10,7 +10,8 @@ import { Forecast, PlanEditor, WorkoutPreview } from './plan-editor';
 import { ActionButton, Button, Card, Empty, Field, Form, Metric, Modal, Pager, Result } from './ui';
 
 export type EditPlan = (plan: Plan) => void;
-export function Workouts({ data, revision, openPlan, openActivity, change, current, summary }: {
+export function Workouts({ data, revision, openPlan, openActivity, change, current, summary, history90 }: {
+  history90: Resource<Activity[] | null>;
   current: Resource<CalendarData>; summary: Resource<Summary>;
   data: Dashboard; revision: number; openPlan: EditPlan; editPlan: EditPlan;
   openActivity: OpenActivity; change: () => Promise<unknown>;
@@ -35,7 +36,7 @@ export function Workouts({ data, revision, openPlan, openActivity, change, curre
       </Card>
       <Calendar current={current} today={data.today_date} {...{ revision, openActivity, openPlan }} />
     </div>
-    <ActivityHistory {...{ revision, openActivity }} plans={plans} />
+    <ActivityHistory {...{ revision, openActivity, history90 }} plans={plans} />
     <Publications connected={data.watch_delivery.connected} {...{ change, revision }} />
   </>;
 }

@@ -1,5 +1,5 @@
 import { createPortal } from 'react-dom';
-import { useEffect, useRef, useState } from 'react';
+import { useEffect, useMemo, useRef, useState } from 'react';
 import { motion, useReducedMotion } from 'motion/react';
 import { Activity as Pulse, BatteryCharging, CalendarDays, ChevronLeft, ChevronRight, Flame, Footprints, Heart, MoonStar, Settings2, UserRound } from 'lucide-react';
 import { api, useResource, type Activity, type Dashboard, type Day, type Detail, type Plan, type Profile, type ProfileStats, type Resource } from './api';
@@ -30,9 +30,22 @@ export function Calendar({ today, revision, openActivity, openPlan, current }: {
   const thisYear = year === Number(today.slice(0, 4));
   const other = useResource<CalendarData>(thisYear ? undefined : calendarPath(year), revision);
   const query = thisYear ? current : other;
-  const plans = query.data?.plans ?? [];
-  const linked = new Set(plans.map(p => p.completed_activity_id));
-  const activities = (query.data?.activities ?? []).filter(a => !linked.has(a.id));
+  // Index once per response rather than scanning a year for each of 31 days.
+  const { plans, activities, eventsByDay } = useMemo(() => {
+    const plans = query.data?.plans ?? [];
+    const linked = new Set(plans.map(p => p.completed_activity_id));
+    const activities = (query.data?.activities ?? []).filter(a => !linked.has(a.id));
+    type Entry = { key: string; name: string; sport?: string; kind?: string };
+    const eventsByDay = new Map<string, Entry[]>();
+    const add = (date: string, entry: Entry) => {
+      const list = eventsByDay.get(date);
+      if (list) list.push(entry);
+      else eventsByDay.set(date, [entry]);
+    };
+    for (const p of plans) add(p.date, { key: `p${p.id}`, name: p.title, sport: p.workout?.sport, kind: p.kind });
+    for (const a of activities) add(a.date, { key: `a${a.id}`, name: a.name, sport: a.type });
+    return { plans, activities, eventsByDay };
+  }, [query.data]);
   const dayPlans = plans.filter(p => p.date === selected);
   const dayActivities = activities.filter(a => a.date === selected);
   function move(delta: number) {
@@ -75,10 +88,7 @@ export function Calendar({ today, revision, openActivity, openPlan, current }: {
         {Array.from({ length: weekday(first) }, (_, i) => <span key={`gap-${i}`} />)}
         {Array.from({ length: count }, (_, i) => {
           const day = shiftDate(first, i);
-          const events = [
-            ...plans.filter(p => p.date === day).map(p => ({ key: `p${p.id}`, name: p.title, sport: p.workout?.sport, kind: p.kind })),
-            ...activities.filter(a => a.date === day).map(a => ({ key: `a${a.id}`, name: a.name, sport: a.type, kind: '' })),
-          ];
+          const events = eventsByDay.get(day) ?? [];
           const names = events.map(event => event.name).filter(Boolean).join(', ');
           return <Button key={day} style={{ animationDelay: `${i * 10}ms` }} disabled={!query.data} aria-current={day === today ? 'date' : undefined}
             aria-label={`${dateText(day)} · событий: ${events.length}${names ? ` · ${names}` : ''}`}
@@ -116,7 +126,7 @@ export function SleepPage({ data, date, setDate, period, setPeriod, light, setti
     return { date, value: seconds == null ? null : seconds / 3600 };
   });
   return <>
-    <div className="split"><div className="chips" role="group" aria-label="Период сна">
+    <div className="split sleep-period"><div className="chips" role="group" aria-label="Период сна">
       {[[1, 'День'], [7, 'Неделя'], [30, 'Месяц']].map(([n, label]) => <Button key={n} aria-pressed={period === n} onClick={() => setPeriod(Number(n))}>{label}</Button>)}
     </div>{daily && <Field label="Дата ночи"><input type="date" value={date} max={data.today_date} onChange={e => { if (e.target.value) setDate(e.target.value); }} /></Field>}</div>
     {daily ? <>

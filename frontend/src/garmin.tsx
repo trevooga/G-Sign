@@ -1,15 +1,14 @@
 import { useEffect, useRef, useState } from 'react';
-import { api, useResource, type ConnectState, type Dashboard, type Plan, type Profile, type Publication } from './api';
+import { api, useResource, type ConnectState, type Dashboard, type Plan, type Profile, type Publication, type Resource } from './api';
 import { ActionButton, Button, Card, Confirm, Empty, Field, Fold, Form, Result, Row } from './ui';
 
 const keyURL = 'https://connect.garmin.com/app/settings/personalApiToken';
 type Change = () => Promise<unknown>;
 
-export function SettingsPage({ data, change, back, revision }: { data: Dashboard; change: Change; back: () => void; revision: number }) {
+export function SettingsPage({ data, change, back, revision, mode }: { mode: Resource<{ profile: Profile }>; data: Dashboard; change: Change; back: () => void; revision: number }) {
   const [notice, setNotice] = useState('');
   const categories = ['Аккаунт', 'Уведомления', 'Garmin', 'История'];
   const [category, setCategory] = useState(0);
-  const mode = useResource<{ profile: Profile }>('coaching', revision);
   const key = useRef<HTMLInputElement>(null);
   return <>
     <div><Button onClick={back}>← Профиль</Button></div>
@@ -22,7 +21,6 @@ export function SettingsPage({ data, change, back, revision }: { data: Dashboard
         <Form submit="Сохранить режим" onSubmit={async values => {
           await api('profile/mode', 'PUT', { trainer: values.has('trainer') });
           setNotice('Режим аккаунта сохранён.');
-          mode.reload();
           await change();
         }}>
           <label className="check"><input type="checkbox" name="trainer" defaultChecked={profile.trainer} />Я тренер · показывать моих спортсменов</label>
