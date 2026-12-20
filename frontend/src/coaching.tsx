@@ -82,7 +82,7 @@ export function Coaching({ data, query, change, openActivity, workouts }: { data
       </section>}
       {dialog?.kind === 'invite' && <Modal title="Добавить спортсмена" close={close}>
         <Form submit="Отправить приглашение" onSubmit={async values => {
-          await api('coaching/invitations', 'POST', { id: String(values.get('id')).trim() }); close(); await update();
+          await api('coaching/invitations', 'POST', { id: String(values.get('id')).trim() }); close(); await reload();
         }}><Field label="ID из профиля спортсмена"><input name="id" required maxLength={32} /></Field></Form>
       </Modal>}
       {dialog?.kind === 'choose' && <Modal title="Кому назначить тренировку?" close={close}>
@@ -95,7 +95,7 @@ export function Coaching({ data, query, change, openActivity, workouts }: { data
             await api(`coaching/relationships/${dialog.relation.id}/assignments`, 'POST', { plan: {
               ...plan, id: 0, completed: false, completed_activity_id: undefined, coach_id: undefined, assignment_id: undefined,
             }, base_version: dialog.plan?.version, replaces_plan_id: dialog.plan?.id ?? 0 });
-            close(); await update(); setNotice('Предложение отправлено.');
+            close(); await reload(); setNotice('Предложение отправлено.');
           }} />
       </Modal>}
       {dialog?.kind === 'person' && <Person plans={data.plans ?? []} key={dialog.relation.id} relation={dialog.relation} coach={me.id === dialog.relation.coach.id}
@@ -160,7 +160,9 @@ function Person({ relation, coach, close, offer, openActivity, today, plans, sen
   const person = coach ? relation.athlete : relation.coach;
   const base = `coaching/relationships/${relation.id}`;
   const notes = useResource<{ body: string }>(`${base}/notes`);
-  const athlete = useResource<{ activities: Activity[] | null; plans: Plan[] | null; feedback: Feedback[] | null }>(coach ? `${base}/athlete` : undefined);
+  type HistoryPage = { activities: Activity[] | null; plans?: Plan[] | null; feedback: Feedback[] | null; more?: boolean };
+  const [extra, setExtra] = useState<HistoryPage[]>([]);
+  const athlete = useResource<HistoryPage>(coach ? `${base}/athlete` : undefined);
   const [saved, setSaved] = useState(false);
   return <Modal title={coach ? 'Спортсмен' : 'Тренер'} close={close} wide>
     <Identity profile={person} />
@@ -181,7 +183,10 @@ function Person({ relation, coach, close, offer, openActivity, today, plans, sen
     </Fold>}
     {coach && <Result query={athlete}>{data => {
       const plans = data.plans ?? [];
-      const activities = data.activities ?? [];
+      const pages = [data, ...extra];
+      const activities = pages.flatMap(page => page.activities ?? []);
+      const feedbackByID = new Map(pages.flatMap(page => page.feedback ?? []).map(f => [f.activity_id, f]));
+      const last = activities.at(-1);
       return <>
         <Fold title="Предстоящие тренировки">
           {plans.filter(p => !p.completed && p.date >= today).map(p => <Row key={p.id} title={p.title} detail={dateText(p.date)}
@@ -191,10 +196,15 @@ function Person({ relation, coach, close, offer, openActivity, today, plans, sen
         <Fold title="История спортсмена">
           {!activities.length && <Empty>Нет записанных тренировок.</Empty>}
           {activities.map(a => {
-            const feedback = data.feedback?.find(f => f.activity_id === a.id);
+            const feedback = feedbackByID.get(a.id);
             return <ActivityRow key={a.id} activity={a} detail={feedback ? `Нагрузка ${feedback.effort}/10 · ${feedback.comment}` : 'Без отзыва'}
               onOpen={() => openActivity(a, `${base}/activities/${encodeURIComponent(a.id)}/detail`)} />;
           })}
+          {last && pages.at(-1)?.more && <ActionButton action={async () => {
+            const cursor = new URLSearchParams({ before: last.date, id: last.id });
+            const next = await api<HistoryPage>(`${base}/athlete?${cursor}`);
+            setExtra(previous => [...previous, next]);
+          }}>Показать ещё</ActionButton>}
           {plans.filter(p => p.completed || p.date < today).map(p =>
             <Row key={p.id} title={p.title} detail={`${dateText(p.date)} · ${p.completed ? 'Выполнена' : 'Прошедший план'}`} />)}
         </Fold>

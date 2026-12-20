@@ -1,4 +1,4 @@
-import { useCallback, useEffect, useState } from 'react';
+import { useCallback, useEffect, useRef, useState } from 'react';
 
 type TelegramApp = {
   initData?: string;
@@ -58,25 +58,31 @@ export async function downloadFit(id: number) {
   window.setTimeout(() => URL.revokeObjectURL(url), 60_000);
 }
 
-export type Resource<T> = { data?: T; error?: string; reload: () => void };
+export type Resource<T> = { data?: T; error?: string; reload: () => Promise<void> };
 export function useResource<T>(path?: string, revision = 0): Resource<T> {
-  const [attempt, setAttempt] = useState(0);
   const [result, setResult] = useState<{ path: string; data?: T; error?: string }>();
-  const reload = useCallback(() => setAttempt(n => n + 1), []);
-  useEffect(() => {
+  const current = useRef<AbortController | null>(null);
+  const reload = useCallback(async () => {
+    current.current?.abort();
     if (!path) return;
     const controller = new AbortController();
+    current.current = controller;
     setResult(previous => previous?.path === path && previous.data !== undefined
       ? { path, data: previous.data } : undefined);
-    api<T>(path, 'GET', undefined, controller.signal).then(data => {
+    try {
+      const data = await api<T>(path, 'GET', undefined, controller.signal);
       if (!controller.signal.aborted) setResult({ path, data });
-    }).catch(error => {
+    } catch (error) {
       if (!controller.signal.aborted) {
-        setResult(previous => ({ path, data: previous?.path === path ? previous.data : undefined, error: error.message }));
+        const message = error instanceof Error ? error.message : String(error);
+        setResult(previous => ({ path, data: previous?.path === path && !path.startsWith('coaching') ? previous.data : undefined, error: message }));
       }
-    });
-    return () => controller.abort();
-  }, [path, revision, attempt]);
+    }
+  }, [path]);
+  useEffect(() => {
+    void reload();
+    return () => current.current?.abort();
+  }, [reload, revision]);
   return { ...(result?.path === path ? result : {}), reload };
 }
 

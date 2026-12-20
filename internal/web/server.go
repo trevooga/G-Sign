@@ -13,6 +13,7 @@ import (
 	"g-sign/internal/telegram"
 	"g-sign/internal/workout"
 	"io"
+	"io/fs"
 	"log/slog"
 	"net/http"
 	"net/url"
@@ -27,7 +28,13 @@ func Handler(a *app.App) http.Handler { return handler(a, false) }
 func handler(a *app.App, verified bool) http.Handler {
 	mux := http.NewServeMux()
 	mux.HandleFunc("GET /{$}", serveFrontend)
-	mux.Handle("GET /assets/{file}", frontendAssets)
+	mux.HandleFunc("GET /assets/{file}", func(w http.ResponseWriter, r *http.Request) {
+		// Vite includes the content hash in asset names. Never cache HTML or private responses.
+		if _, e := fs.Stat(frontend, "dist/assets/"+r.PathValue("file")); e == nil {
+			w.Header().Set("Cache-Control", "public, max-age=31536000, immutable")
+		}
+		frontendAssets.ServeHTTP(w, r)
+	})
 	mux.Handle("GET /icon.svg", frontendAssets)
 	mux.HandleFunc("GET /health", func(w http.ResponseWriter, r *http.Request) { reply(w, 200, map[string]string{"status": "ok"}) })
 	api := http.NewServeMux()

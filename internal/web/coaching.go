@@ -437,22 +437,35 @@ func coachingRoutes(api *http.ServeMux, a *app.App) {
 			return
 		}
 		defer release()
-		activities, e := athlete.Store.Activities("0001-01-01", "9999-12-31")
+		const pageSize = 30
+		before, cursor := r.URL.Query().Get("before"), r.URL.Query().Get("id")
+		if (before == "") != (cursor == "") {
+			fail(w, 400, "Некорректная граница страницы")
+			return
+		}
+		activities, e := athlete.Store.ActivityPage(before, cursor, pageSize+1)
 		if e != nil {
 			internal(w, e)
 			return
 		}
-		plans, e := athlete.Store.Plans()
+		more := len(activities) > pageSize
+		if more {
+			activities = activities[:pageSize]
+		}
+		var plans []model.Plan
+		if before == "" {
+			plans, e = athlete.Store.Plans()
+		}
 		if e != nil {
 			internal(w, e)
 			return
 		}
-		feedback, e := s.Feedback(rel.AthleteID)
+		feedback, e := s.PageFeedback(rel.AthleteID, activities)
 		if e != nil {
 			internal(w, e)
 			return
 		}
-		reply(w, 200, map[string]any{"activities": activities, "plans": plans, "feedback": feedback})
+		reply(w, 200, map[string]any{"more": more, "activities": activities, "plans": plans, "feedback": feedback})
 	})
 	api.HandleFunc("GET /api/coaching/relationships/{id}/activities/{activity}/detail", func(w http.ResponseWriter, r *http.Request) {
 		rel, ok := relation(w, r)

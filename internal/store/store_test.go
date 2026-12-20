@@ -100,3 +100,33 @@ func TestLegacyPlanMigrationAndStructuredPlanRoundTrip(t *testing.T) {
 		t.Fatal("Garmin disconnect deleted plan")
 	}
 }
+
+func TestActivityCursorAndFeedbackIsolation(t *testing.T) {
+	s, e := Open(filepath.Join(t.TempDir(), "history.db"))
+	if e != nil {
+		t.Fatal(e)
+	}
+	defer s.Close()
+	if e = s.Save(nil, []model.Activity{{ID: "a", Date: "2026-01-01"}, {ID: "b", Date: "2026-01-01"}, {ID: "c", Date: "2026-01-02"}}); e != nil {
+		t.Fatal(e)
+	}
+	first, e := s.ActivityPage("", "", 2)
+	if e != nil || len(first) != 2 || first[1].ID != "b" {
+		t.Fatal(first, e)
+	}
+	next, e := s.ActivityPage(first[1].Date, first[1].ID, 2)
+	if e != nil || len(next) != 1 || next[0].ID != "a" {
+		t.Fatal(next, e)
+	}
+	for _, owner := range []int64{1, 2} {
+		for _, id := range []string{"a", "c"} {
+			if e = s.SaveFeedback(owner, model.Feedback{ActivityID: id, Effort: int(owner)}); e != nil {
+				t.Fatal(e)
+			}
+		}
+	}
+	f, e := s.PageFeedback(1, next)
+	if e != nil || len(f) != 1 || f[0].ActivityID != "a" || f[0].Effort != 1 {
+		t.Fatal(f, e)
+	}
+}

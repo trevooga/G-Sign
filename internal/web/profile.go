@@ -124,13 +124,10 @@ func profileRoutes(api *http.ServeMux, a *app.App) {
 		reply(w, 200, d)
 	})
 	api.HandleFunc("GET /api/training-summary", func(w http.ResponseWriter, r *http.Request) {
-		as, e := a.Store.Activities("0001-01-01", "9999-12-31")
+		as, e := a.Store.ActivityPage("", "", 20)
 		if e != nil {
 			internal(w, e)
 			return
-		}
-		if len(as) > 20 {
-			as = as[:20]
 		}
 		reply(w, 200, model.Aggregate(nil, as, 0))
 	})

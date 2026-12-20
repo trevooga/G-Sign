@@ -34,6 +34,7 @@ func Open(path string) (*Store, error) {
  CREATE TABLE IF NOT EXISTS days (date TEXT PRIMARY KEY,data BLOB NOT NULL);
  CREATE TABLE IF NOT EXISTS activities (id TEXT PRIMARY KEY,date TEXT NOT NULL,data BLOB NOT NULL);
  CREATE INDEX IF NOT EXISTS activity_date ON activities(date);
+ CREATE INDEX IF NOT EXISTS activity_page ON activities(date DESC,id DESC);
  CREATE TABLE IF NOT EXISTS plans (id INTEGER PRIMARY KEY AUTOINCREMENT,date TEXT NOT NULL,title TEXT NOT NULL,minutes INTEGER NOT NULL,notes TEXT NOT NULL);
  CREATE TABLE IF NOT EXISTS deliveries (slot TEXT PRIMARY KEY);
  CREATE TABLE IF NOT EXISTS users (id INTEGER PRIMARY KEY);`)
@@ -395,4 +396,24 @@ func (s *Store) ResetHistory(date string) error {
 func (s *Store) DeletePrefix(prefix string) error {
 	_, e := s.db.Exec("DELETE FROM kv WHERE substr(key,1,?)=?", len(prefix), prefix)
 	return e
+}
+
+// ActivityPage uses the same ordering as Activities, with a stable tie breaker.
+func (s *Store) ActivityPage(before, id string, limit int) ([]model.Activity, error) {
+	if before == "" {
+		return read[model.Activity](s.db, "SELECT data FROM activities ORDER BY date DESC,id DESC LIMIT ?", limit)
+	}
+	return read[model.Activity](s.db, "SELECT data FROM activities WHERE (date,id)<(?,?) ORDER BY date DESC,id DESC LIMIT ?", before, id, limit)
+}
+
+func (s *Store) PageFeedback(owner int64, activities []model.Activity) ([]model.Feedback, error) {
+	ids := make([]string, len(activities))
+	for i, a := range activities {
+		ids[i] = a.ID
+	}
+	b, e := json.Marshal(ids)
+	if e != nil {
+		return nil, e
+	}
+	return read[model.Feedback](s.db, "SELECT data FROM feedback WHERE owner_id=? AND activity_id IN (SELECT value FROM json_each(?))", owner, string(b))
 }
