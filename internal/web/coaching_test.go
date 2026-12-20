@@ -100,6 +100,16 @@ func TestCoachingConsentIsolationAndIdempotentAcceptance(t *testing.T) {
 		t.Fatal("feedback missing or private notes leaked")
 	}
 
+	expect(42, "PUT", prefix+"/access", `{}`, 403)
+	expect(99, "PUT", prefix+"/access", `{"hide_routes":true,"hide_history":true,"hide_feedback":true,"hide_plans":true}`, 200)
+	hidden := expect(42, "GET", prefix+"/athlete", "", 200).Body.String()
+	for _, secret := range []string{"Hard but good", "athlete session", "Coach run"} {
+		if strings.Contains(hidden, secret) {
+			t.Fatal(hidden)
+		}
+	}
+	expect(42, "GET", prefix+"/activities/100/detail", "", 403)
+	expect(99, "PUT", prefix+"/access", `{}`, 200)
 	// An athlete proposal still needs athlete approval after coach endorsement.
 	proposal := `{"replaces_plan_id":1,"plan":{"date":"2026-12-20","title":"Shorter run","workout":{"sport":"running","steps":[{"kind":"active","duration":{"type":"distance","value":3000},"target":{"type":"open"}}]}}}`
 	var proposed struct {

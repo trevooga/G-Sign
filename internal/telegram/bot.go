@@ -340,6 +340,15 @@ func (b *Bot) scheduled(ctx context.Context, retryAfter *time.Time) {
 		}
 		return
 	}
+	// Do not label today's data as yesterday's evening report after a slow sync.
+	if current, _ := Due(time.Now().In(loc)); current != slot {
+		slog.Warn("expired report slot after sync", "slot", slot)
+		return
+	}
+	st, e = b.App.Store.Settings()
+	if e != nil || st.Timezone != loc.String() {
+		return
+	}
 	if !st.Notifications {
 		if e = b.App.Store.MarkDelivered(slot); e != nil {
 			slog.Error("cannot save silent report slot")

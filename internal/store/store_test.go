@@ -5,6 +5,7 @@ import (
 	"g-sign/internal/model"
 	"path/filepath"
 	"testing"
+	"time"
 )
 
 func TestDurabilityUpsertAndDisconnect(t *testing.T) {
@@ -128,5 +129,35 @@ func TestActivityCursorAndFeedbackIsolation(t *testing.T) {
 	f, e := s.PageFeedback(1, next)
 	if e != nil || len(f) != 1 || f[0].ActivityID != "a" || f[0].Effort != 1 {
 		t.Fatal(f, e)
+	}
+}
+
+func TestReportQueueSurvivesReopen(t *testing.T) {
+	path := filepath.Join(t.TempDir(), "jobs.db")
+	s, e := Open(path)
+	if e != nil {
+		t.Fatal(e)
+	}
+	if e = s.RegisterUser(7); e != nil {
+		t.Fatal(e)
+	}
+	next := time.Unix(500, 0)
+	if e = s.ScheduleReport(7, next, true); e != nil {
+		t.Fatal(e)
+	}
+	s.Close()
+	s, e = Open(path)
+	if e != nil {
+		t.Fatal(e)
+	}
+	defer s.Close()
+	if e = s.SeedReports(); e != nil {
+		t.Fatal(e)
+	}
+	if ids, e := s.DueReports(next.Add(-time.Second)); e != nil || len(ids) != 0 {
+		t.Fatal(ids, e)
+	}
+	if ids, e := s.DueReports(next); e != nil || len(ids) != 1 || ids[0] != 7 {
+		t.Fatal(ids, e)
 	}
 }

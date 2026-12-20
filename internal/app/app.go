@@ -29,6 +29,7 @@ type Status struct {
 	Error     string `json:"error"`
 }
 type App struct {
+	limits              requestLimits
 	PlanMu              sync.Mutex
 	identityMu          sync.Mutex
 	identity            model.Profile
@@ -348,6 +349,11 @@ func (a *App) SaveSettings(st model.Settings) error {
 	}
 	if e := a.Store.SaveSettings(st); e != nil {
 		return e
+	}
+	if a.Hub != nil {
+		if err := a.Hub.Root.Store.ScheduleReport(a.Config.Owner, time.Now(), false); err != nil {
+			return err
+		}
 	}
 	a.InvalidateForecast()
 	return nil

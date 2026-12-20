@@ -71,12 +71,16 @@ func (s *Store) Invite(coach, athlete int64) (int64, error) {
 }
 func (s *Store) Relationship(id int64) (model.Relationship, error) {
 	var r model.Relationship
-	e := s.db.QueryRow("SELECT id,coach_id,athlete_id,status FROM relationships WHERE id=?", id).Scan(&r.ID, &r.CoachID, &r.AthleteID, &r.Status)
+	var b []byte
+	e := s.db.QueryRow("SELECT id,coach_id,athlete_id,status,coalesce((SELECT data FROM sharing WHERE relation_id=relationships.id),'{}') FROM relationships WHERE id=?", id).Scan(&r.ID, &r.CoachID, &r.AthleteID, &r.Status, &b)
+	if e == nil {
+		e = json.Unmarshal(b, &r.Restrictions)
+	}
 	return r, e
 }
 func (s *Store) Relationships(uid int64) ([]model.Relationship, error) {
 	rows, e := s.db.Query(`SELECT r.id,r.coach_id,r.athlete_id,r.status,
- c.public_id,c.username,c.name,c.avatar,c.trainer,p.public_id,p.username,p.name,p.avatar,p.trainer
+ c.public_id,c.username,c.name,c.avatar,c.trainer,p.public_id,p.username,p.name,p.avatar,p.trainer,coalesce((SELECT data FROM sharing WHERE relation_id=r.id),'{}')
  FROM relationships r JOIN profiles c ON c.user_id=r.coach_id JOIN profiles p ON p.user_id=r.athlete_id
  WHERE (r.coach_id=? OR r.athlete_id=?) AND r.status<>'revoked' ORDER BY r.id`, uid, uid)
 	if e != nil {
@@ -86,8 +90,12 @@ func (s *Store) Relationships(uid int64) ([]model.Relationship, error) {
 	out := []model.Relationship{}
 	for rows.Next() {
 		var r model.Relationship
+		var b []byte
 		c, p := &r.Coach, &r.Athlete
-		if e = rows.Scan(&r.ID, &r.CoachID, &r.AthleteID, &r.Status, &c.PublicID, &c.Username, &c.Name, &c.Avatar, &c.Trainer, &p.PublicID, &p.Username, &p.Name, &p.Avatar, &p.Trainer); e != nil {
+		if e = rows.Scan(&r.ID, &r.CoachID, &r.AthleteID, &r.Status, &c.PublicID, &c.Username, &c.Name, &c.Avatar, &c.Trainer, &p.PublicID, &p.Username, &p.Name, &p.Avatar, &p.Trainer, &b); e != nil {
+			return nil, e
+		}
+		if e = json.Unmarshal(b, &r.Restrictions); e != nil {
 			return nil, e
 		}
 		c.UserID = r.CoachID
@@ -97,6 +105,9 @@ func (s *Store) Relationships(uid int64) ([]model.Relationship, error) {
 	return out, rows.Err()
 }
 func (s *Store) ChangeRelationship(id, uid int64, accept bool) error {
+	return s.DecideAccess(id, uid, accept, model.Restrictions{})
+}
+func (s *Store) DecideAccess(id, uid int64, accept bool, restrictions model.Restrictions) error {
 	tx, e := s.db.Begin()
 	if e != nil {
 		return e
@@ -119,7 +130,15 @@ func (s *Store) ChangeRelationship(id, uid int64, accept bool) error {
 	if n == 0 {
 		return sql.ErrNoRows
 	}
-	if !accept {
+	if accept {
+		b, err := json.Marshal(restrictions)
+		if err != nil {
+			return err
+		}
+		if _, e = tx.Exec("INSERT OR REPLACE INTO sharing(relation_id,data) VALUES(?,?)", id, b); e != nil {
+			return e
+		}
+	} else {
 		if _, e = tx.Exec("UPDATE assignments SET status='cancelled' WHERE relation_id=? AND status='pending'", id); e != nil {
 			return e
 		}
@@ -466,4 +485,20 @@ func (s *Store) AssignmentStates(items []*model.Assignment) error {
 		}
 	}
 	return rows.Err()
+}
+
+func (s *Store) SetRestrictions(id, athlete int64, v model.Restrictions) error {
+	b, e := json.Marshal(v)
+	if e != nil {
+		return e
+	}
+	r, e := s.db.Exec("INSERT OR REPLACE INTO sharing(relation_id,data) SELECT id,? FROM relationships WHERE id=? AND athlete_id=? AND status='active'", b, id, athlete)
+	if e != nil {
+		return e
+	}
+	n, e := r.RowsAffected()
+	if e == nil && n != 1 {
+		return sql.ErrNoRows
+	}
+	return e
 }

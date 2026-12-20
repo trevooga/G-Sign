@@ -173,8 +173,10 @@ func coachingRoutes(api *http.ServeMux, a *app.App) {
 			return
 		}
 		var in struct {
-			Accept bool `json:"accept"`
+			Accept       bool               `json:"accept"`
+			Restrictions model.Restrictions `json:"restrictions"`
 		}
+		in.Restrictions.HideRoutes = true
 		if !decode(w, r, &in) {
 			return
 		}
@@ -189,7 +191,7 @@ func coachingRoutes(api *http.ServeMux, a *app.App) {
 				return
 			}
 		}
-		if e = s.ChangeRelationship(id, uid, in.Accept); e != nil {
+		if e = s.DecideAccess(id, uid, in.Accept, in.Restrictions); e != nil {
 			fail(w, 404, "Приглашение не найдено или уже обработано")
 			return
 		}
@@ -208,6 +210,29 @@ func coachingRoutes(api *http.ServeMux, a *app.App) {
 		}
 		return rel, true
 	}
+	route("PUT /api/coaching/relationships/{id}/access", func(w http.ResponseWriter, r *http.Request) {
+		rel, ok := relation(w, r)
+		if !ok {
+			return
+		}
+		if uid != rel.AthleteID {
+			fail(w, 403, "Доступ меняет спортсмен")
+			return
+		}
+		var v *model.Restrictions
+		if !decode(w, r, &v) {
+			return
+		}
+		if v == nil {
+			fail(w, 400, "Укажите настройки доступа")
+			return
+		}
+		if err := s.SetRestrictions(rel.ID, uid, *v); err != nil {
+			internal(w, err)
+			return
+		}
+		reply(w, 200, v)
+	})
 	route("GET /api/coaching/relationships/{id}/notes", func(w http.ResponseWriter, r *http.Request) {
 		rel, ok := relation(w, r)
 		if !ok {
@@ -289,6 +314,10 @@ func coachingRoutes(api *http.ServeMux, a *app.App) {
 			return
 		}
 		if in.Replaces > 0 {
+			if rel.Restrictions.HidePlans && uid == rel.CoachID {
+				fail(w, 403, "Спортсмен закрыл планы")
+				return
+			}
 			if a.Hub == nil {
 				fail(w, 400, "Доступно после входа через Telegram")
 				return
@@ -443,7 +472,10 @@ func coachingRoutes(api *http.ServeMux, a *app.App) {
 			fail(w, 400, "Некорректная граница страницы")
 			return
 		}
-		activities, e := athlete.Store.ActivityPage(before, cursor, pageSize+1)
+		var activities []model.Activity
+		if !rel.Restrictions.HideHistory {
+			activities, e = athlete.Store.ActivityPage(before, cursor, pageSize+1)
+		}
 		if e != nil {
 			internal(w, e)
 			return
@@ -453,14 +485,17 @@ func coachingRoutes(api *http.ServeMux, a *app.App) {
 			activities = activities[:pageSize]
 		}
 		var plans []model.Plan
-		if before == "" {
+		if before == "" && !rel.Restrictions.HidePlans {
 			plans, e = athlete.Store.Plans()
 		}
 		if e != nil {
 			internal(w, e)
 			return
 		}
-		feedback, e := s.PageFeedback(rel.AthleteID, activities)
+		var feedback []model.Feedback
+		if !rel.Restrictions.HideFeedback {
+			feedback, e = s.PageFeedback(rel.AthleteID, activities)
+		}
 		if e != nil {
 			internal(w, e)
 			return
@@ -482,6 +517,10 @@ func coachingRoutes(api *http.ServeMux, a *app.App) {
 			return
 		}
 		defer release()
+		if rel.Restrictions.HideHistory {
+			fail(w, 403, "История закрыта")
+			return
+		}
 		id := r.PathValue("activity")
 		if _, e = athlete.Store.Activity(id); e != nil {
 			fail(w, 404, "Тренировка не найдена")
@@ -489,13 +528,17 @@ func coachingRoutes(api *http.ServeMux, a *app.App) {
 		}
 		d, e := athlete.Detail(r.Context(), "activity", id, false)
 		// Never hold the consent lock across an external call. Recheck before disclosure.
-		if !s.ActiveRelation(uid, rel.AthleteID) {
+		current, err := s.Relationship(rel.ID)
+		if err != nil || current.Status != "active" || current.Restrictions.HideHistory {
 			fail(w, 404, "Доступ отозван")
 			return
 		}
 		if e != nil {
 			detailError(w, e)
 			return
+		}
+		if current.Restrictions.HideRoutes {
+			d.Route = nil
 		}
 		reply(w, 200, d)
 	})

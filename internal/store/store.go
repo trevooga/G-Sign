@@ -30,6 +30,14 @@ func Open(path string) (*Store, error) {
 		return nil, e
 	}
 	db.SetMaxOpenConns(1)
+	var version int
+	if err := db.QueryRow("PRAGMA user_version").Scan(&version); err != nil || version > 1 {
+		db.Close()
+		if err != nil {
+			return nil, err
+		}
+		return nil, errors.New("database schema is newer than this application")
+	}
 	_, e = db.Exec(`CREATE TABLE IF NOT EXISTS kv (key TEXT PRIMARY KEY,value BLOB NOT NULL);
  CREATE TABLE IF NOT EXISTS days (date TEXT PRIMARY KEY,data BLOB NOT NULL);
  CREATE TABLE IF NOT EXISTS activities (id TEXT PRIMARY KEY,date TEXT NOT NULL,data BLOB NOT NULL);
@@ -77,6 +85,17 @@ func Open(path string) (*Store, error) {
 	if e := s.initCoaching(); e != nil {
 		db.Close()
 		return nil, e
+	}
+	if version == 0 {
+		if _, err = db.Exec(`BEGIN;
+ CREATE TABLE IF NOT EXISTS sharing(relation_id INTEGER PRIMARY KEY REFERENCES relationships(id),data BLOB NOT NULL);
+ CREATE TABLE IF NOT EXISTS report_jobs(user_id INTEGER PRIMARY KEY, due INTEGER NOT NULL, attempts INTEGER NOT NULL DEFAULT 0);
+ CREATE INDEX IF NOT EXISTS next_report ON report_jobs(due,user_id);
+ PRAGMA user_version=1;
+ COMMIT;`); err != nil {
+			db.Close()
+			return nil, err
+		}
 	}
 	return s, nil
 }
@@ -338,6 +357,9 @@ func (s *Store) UpdatePlan(p model.Plan) error {
 
 func (s *Store) RegisterUser(id int64) error {
 	_, e := s.db.Exec("INSERT OR IGNORE INTO users(id) VALUES(?)", id)
+	if e == nil {
+		_, e = s.db.Exec("INSERT OR IGNORE INTO report_jobs(user_id,due) VALUES(?,0)", id)
+	}
 	return e
 }
 func (s *Store) UserIDs() ([]int64, error) {

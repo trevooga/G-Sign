@@ -4,6 +4,7 @@ import (
 	"errors"
 	"g-sign/internal/model"
 	"testing"
+	"time"
 )
 
 func TestTenantEvictionPreservesDataAndActiveLeases(t *testing.T) {
@@ -92,5 +93,18 @@ func TestRecoverAcceptedPlanAfterInboxFailure(t *testing.T) {
 	}
 	if e = root.Store.DecideAssignment(id, "declined", 0); e == nil {
 		t.Fatal("overwrote a committed decision")
+	}
+}
+
+func TestLimitsArePerTenantAndExpire(t *testing.T) {
+	a, b := &App{}, &App{}
+	now := time.Now()
+	for i := 0; i < 10; i++ {
+		if !a.AllowRequest("POST /api/connect/login", now) {
+			t.Fatal(i)
+		}
+	}
+	if a.AllowRequest("POST /api/connect/login", now) || !b.AllowRequest("POST /api/connect/login", now) || !a.AllowRequest("POST /api/connect/login", now.Add(time.Minute)) {
+		t.Fatal("request limits")
 	}
 }

@@ -34,12 +34,25 @@ type tenant struct {
 }
 
 func NewHub(root *App) (*Hub, error) {
-	h := &Hub{Root: root, entries: map[int64]*tenant{}, max: 32, syncSlots: make(chan struct{}, 2)}
-	h.runner = &connect.Limited{Runner: root.Connect, Slots: make(chan struct{}, 2)}
+	capacity, workers, bridges := root.Config.MaxTenants, root.Config.SyncWorkers, root.Config.ConnectWorkers
+	if capacity == 0 {
+		capacity = 32
+	}
+	if workers == 0 {
+		workers = 2
+	}
+	if bridges == 0 {
+		bridges = 2
+	}
+	h := &Hub{Root: root, entries: map[int64]*tenant{}, max: capacity, syncSlots: make(chan struct{}, workers)}
+	h.runner = &connect.Limited{Runner: root.Connect, Slots: make(chan struct{}, bridges)}
 	root.Hub = h
 	root.Connect = h.runner
 	root.syncSlots = h.syncSlots
 	if e := root.Store.RegisterUser(root.Config.Owner); e != nil {
+		return nil, e
+	}
+	if e := root.Store.SeedReports(); e != nil {
 		return nil, e
 	}
 	h.entries[root.Config.Owner] = &tenant{app: root, used: time.Now()}
@@ -119,6 +132,7 @@ func (h *Hub) LockRelation(id int64) func() {
 	m.Lock()
 	return m.Unlock
 }
+func (h *Hub) Workers() int              { return cap(h.syncSlots) }
 func (h *Hub) UserIDs() ([]int64, error) { return h.Root.Store.UserIDs() }
 func (h *Hub) Close() error {
 	h.mu.Lock()

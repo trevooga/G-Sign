@@ -11,6 +11,7 @@ import (
 	"g-sign/internal/connect"
 	"g-sign/internal/model"
 	"g-sign/internal/security"
+	"log/slog"
 	"sort"
 	"strconv"
 	"strings"
@@ -78,7 +79,9 @@ func (a *App) ConnectStatus() ConnectState {
 }
 func (a *App) callConnect(ctx context.Context, s *connectSession, req map[string]any) (connect.Result, error) {
 	req["tokens"] = s.Tokens
+	started := time.Now()
 	r, e := a.Connect.Run(ctx, req)
+	slog.Info("Garmin bridge", "action", req["action"], "duration_ms", time.Since(started).Milliseconds(), "ok", e == nil && r.Error == "", "timeout", errors.Is(ctx.Err(), context.DeadlineExceeded))
 	if e != nil {
 		return r, e
 	}

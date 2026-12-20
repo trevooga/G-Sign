@@ -335,6 +335,14 @@ func handler(a *app.App, verified bool) http.Handler {
 				return
 			}
 		}
+		if !a.Config.Demo {
+			_, pattern := api.Handler(r)
+			if !a.AllowRequest(pattern, time.Now()) {
+				w.Header().Set("Retry-After", "60")
+				fail(w, 429, "Слишком много запросов. Повторите через минуту")
+				return
+			}
+		}
 		if e := syncIdentity(a, r); e != nil {
 			internal(w, e)
 			return

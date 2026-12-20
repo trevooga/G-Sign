@@ -1,6 +1,6 @@
 import { useEffect, useState, type ReactNode } from 'react';
 import { api, useResource, type Activity, type Assignment, type CoachingData, type Resource, type Dashboard, type Feedback,
-  type Plan, type Profile, type Relationship } from './api';
+  type Plan, type Profile, type Restrictions, type Relationship } from './api';
 import { ActivityRow, Sport, type OpenActivity } from './activity';
 import { Identity } from './dashboard';
 import { dateText } from './format';
@@ -10,6 +10,25 @@ import { newPlan } from './workout-model';
 
 type CoachDialog = { kind: 'invite' | 'choose' } | { kind: 'person'; relation: Relationship }
   | { kind: 'offer'; relation: Relationship; plan?: Plan };
+
+function Sharing({ relation, save }: { relation: Relationship; save: (value: Restrictions) => Promise<void> }) {
+  const options = [
+    ['hide_history', 'История активностей и показатели'],
+    ['hide_routes', 'GPS-маршруты активностей'],
+    ['hide_feedback', 'Комментарии и оценки нагрузки'],
+    ['hide_plans', 'Календарь планов'],
+  ] as const;
+  return <Form submit={relation.status === 'pending' ? 'Принять приглашение' : 'Сохранить доступ'}
+    onSubmit={async values => save({
+      hide_history: !values.has('hide_history'), hide_routes: !values.has('hide_routes'),
+      hide_feedback: !values.has('hide_feedback'), hide_plans: !values.has('hide_plans'),
+    })}>
+    <p>Что увидит тренер</p>
+    {options.map(([key, title]) => <label key={key} className="check"><input type="checkbox" name={key}
+      defaultChecked={relation.status === 'active' && relation.restrictions ? !relation.restrictions[key] : key !== 'hide_routes'} />{title}</label>)}
+    <p className="muted text-sm">Маршруты и отзывы доступны только вместе с историей. Общие назначения и их статусы остаются видны.</p>
+  </Form>;
+}
 
 export function Coaching({ data, query, change, openActivity, workouts }: { data: Dashboard; query: Resource<CoachingData>;
   change: () => Promise<unknown>; openActivity: OpenActivity; workouts: () => void }) {
@@ -38,8 +57,8 @@ export function Coaching({ data, query, change, openActivity, workouts }: { data
       return !['assigned', 'accepted'].includes(item.status);
     }).sort((a, b) =>
       `${a.plan.date}${a.plan.time ?? ''}`.localeCompare(`${b.plan.date}${b.plan.time ?? ''}`) || a.id - b.id);
-    const decision = async (id: number, accept: boolean) => {
-      await api(`coaching/invitations/${id}`, 'PUT', { accept });
+    const decision = async (id: number, accept: boolean, restrictions?: Restrictions) => {
+      await api(`coaching/invitations/${id}`, 'PUT', { accept, restrictions });
       await update();
     };
     const offer = (relation: Relationship, plan?: Plan) => setDialog({ kind: 'offer', relation, plan });
@@ -52,9 +71,9 @@ export function Coaching({ data, query, change, openActivity, workouts }: { data
           </div>}</div>
           {incoming.map(rel => <div className="relation stack" key={rel.id}>
             <Identity profile={rel.coach} />
-            <p>После принятия тренер увидит тренировки, маршруты, планы, комментарии и оценки нагрузки. Каждое назначение нужно принять отдельно. Отправка на часы доступна только вам. Доступ можно отозвать в любой момент.</p>
+            <p>Каждое назначение нужно принять отдельно. Отправка на часы доступна только вам. Доступ можно отозвать в любой момент.</p>
+            <Sharing relation={rel} save={value => decision(rel.id, true, value)} />
             <div className="actions">
-              <ActionButton tone="primary" action={() => decision(rel.id, true)}>Принять приглашение</ActionButton>
               <ActionButton action={() => decision(rel.id, false)}>Отклонить</ActionButton>
             </div>
           </div>)}
@@ -62,6 +81,12 @@ export function Coaching({ data, query, change, openActivity, workouts }: { data
           {list.filter(rel => !incoming.some(r => r.id === rel.id)).map(rel => <div className="relation stack" key={rel.id}>
             <Identity profile={me.trainer ? rel.athlete : rel.coach} />
             {rel.status === 'pending' && <p className="muted">Ожидаем принятия приглашения</p>}
+            {rel.status === 'active' && !me.trainer && <Fold title="Доступ тренера">
+              <Sharing relation={rel} save={async value => {
+                await api(`coaching/relationships/${rel.id}/access`, 'PUT', value);
+                await reload(); setNotice('Доступ тренера обновлён.');
+              }} />
+            </Fold>}
             <div className="actions">
               {rel.status === 'active' && <Button onClick={() => setDialog({ kind: 'person', relation: rel })}>{me.trainer ? 'Тренировки и записи' : 'О тренере'}</Button>}
               {rel.status === 'active' && !me.trainer && <Button onClick={() => offer(rel)}>Предложить тренировку</Button>}

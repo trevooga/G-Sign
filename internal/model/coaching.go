@@ -10,13 +10,22 @@ type Profile struct {
 	Avatar   string `json:"avatar,omitempty"`
 	Trainer  bool   `json:"trainer"`
 }
+
+// Restrictions default to the permissions granted by legacy invitations.
+type Restrictions struct {
+	HideRoutes   bool `json:"hide_routes"`
+	HideFeedback bool `json:"hide_feedback"`
+	HideHistory  bool `json:"hide_history"`
+	HidePlans    bool `json:"hide_plans"`
+}
 type Relationship struct {
-	ID        int64   `json:"id"`
-	CoachID   int64   `json:"-"`
-	AthleteID int64   `json:"-"`
-	Status    string  `json:"status"`
-	Coach     Profile `json:"coach"`
-	Athlete   Profile `json:"athlete"`
+	Restrictions Restrictions `json:"restrictions"`
+	ID           int64        `json:"id"`
+	CoachID      int64        `json:"-"`
+	AthleteID    int64        `json:"-"`
+	Status       string       `json:"status"`
+	Coach        Profile      `json:"coach"`
+	Athlete      Profile      `json:"athlete"`
 }
 type AssignmentDelivery struct {
 	QueuedAt string `json:"queued_at,omitempty"`

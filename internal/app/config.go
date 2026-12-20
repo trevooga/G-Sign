@@ -12,6 +12,7 @@ import (
 )
 
 type Config struct {
+	MaxTenants, SyncWorkers, ConnectWorkers int
 	Public                                  bool
 	Demo                                    bool
 	Addr, DataDir, BotToken, AppURL, Python string
@@ -21,6 +22,21 @@ type Config struct {
 
 func ConfigFromEnv(demo bool) (Config, error) {
 	c := Config{Public: os.Getenv("G_SIGN_PUBLIC") == "true", Python: os.Getenv("G_SIGN_PYTHON"), Demo: demo, Addr: os.Getenv("G_SIGN_ADDR"), DataDir: os.Getenv("G_SIGN_DATA_DIR"), BotToken: os.Getenv("TELEGRAM_BOT_TOKEN"), AppURL: os.Getenv("G_SIGN_APP_URL")}
+	for _, item := range []struct {
+		name  string
+		value *int
+		max   int
+	}{
+		{"G_SIGN_MAX_TENANTS", &c.MaxTenants, 512}, {"G_SIGN_SYNC_WORKERS", &c.SyncWorkers, 32}, {"G_SIGN_CONNECT_WORKERS", &c.ConnectWorkers, 32},
+	} {
+		if raw := os.Getenv(item.name); raw != "" {
+			n, err := strconv.Atoi(raw)
+			if err != nil || n < 1 || n > item.max || item.name == "G_SIGN_MAX_TENANTS" && n < 3 {
+				return c, errors.New("invalid capacity: " + item.name)
+			}
+			*item.value = n
+		}
+	}
 	if c.Addr == "" {
 		c.Addr = "127.0.0.1:8088"
 	}
