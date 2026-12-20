@@ -30,6 +30,18 @@ func connectRoutes(api *http.ServeMux, a *app.App) {
 		}
 		reply(w, 200, items)
 	})
+	api.HandleFunc("POST /api/connect/publications/{ref}/verify", func(w http.ResponseWriter, r *http.Request) {
+		err := a.VerifyPublication(r.Context(), r.PathValue("ref"))
+		if err == app.ErrNotConfirmed {
+			reply(w, 200, map[string]string{"message": err.Error()})
+			return
+		}
+		if err != nil {
+			fail(w, 400, err.Error())
+			return
+		}
+		reply(w, 200, map[string]string{"message": "Публикация найдена в библиотеке Garmin. Наличие на часах проверяется после синхронизации."})
+	})
 	api.HandleFunc("DELETE /api/connect/publications/{ref}", func(w http.ResponseWriter, r *http.Request) {
 		if e := a.DeletePublication(r.Context(), r.PathValue("ref")); e != nil {
 			fail(w, 400, e.Error())

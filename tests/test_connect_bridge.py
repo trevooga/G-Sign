@@ -97,6 +97,14 @@ class BridgeTests(unittest.TestCase):
         self.assertEqual(result['error'], 'upstream')
         self.assertNotIn('private-token', json.dumps(result))
 
+    def test_verify_recovers_marker_without_mutating_garmin(self):
+        self.api.remote = [{'workoutId': 99, 'workoutName': 'Run'}]
+        result = self.run_action('verify', marker='G-Sign ref:abc', lookup_name='Run')
+        self.assertEqual(result['workout_id'], 99)
+        result = self.run_action('verify', workout_id=99, marker='wrong')
+        self.assertEqual(result['error'], 'ownership')
+        self.assertEqual(self.api.calls, [])
+
     def test_delete_is_owned_and_retry_safe(self):
         self.api.get_scheduled_workout_by_id = lambda sid: {'workout': {'workoutId': 99}}
         self.api.unschedule_workout = lambda sid: self.api.calls.append(('unschedule', sid))

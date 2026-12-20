@@ -153,13 +153,17 @@ function PublicationList({ change, revision }: { change: Change; revision: numbe
     <Result query={query}>{items => items?.length ? items.map(item =>
       <Row key={item.ref} title={item.title || 'Тренировка Garmin'}
         detail={`${item.date || 'Дата не назначена'} · ${item.local ? 'локальный план сохранён' : 'локальный план удалён'}${item.confirmed ? '' : ' · требуется проверка публикации'}`}
-        end={<Confirm label="Удалить из Garmin" title="Публикация будет удалена из календаря и библиотеки Garmin. Локальный план останется."
+        end={<div className="stack"><ActionButton action={async () => {
+          setNotice('');
+          const result = await api<{ message: string }>(`connect/publications/${encodeURIComponent(item.ref)}/verify`, 'POST', {});
+          setNotice(result.message);
+          await change();
+        }}>Проверить</ActionButton><Confirm label="Удалить из Garmin" title="Публикация будет удалена из календаря и библиотеки Garmin. Локальный план останется."
           action={async () => {
             const result = await api<{ message: string }>(`connect/publications/${encodeURIComponent(item.ref)}`, 'DELETE');
             setNotice(result.message);
-            query.reload();
             await change();
-          }} />} />) : <Empty>Нет сохранённых публикаций G-Sign.</Empty>}</Result>
+          }} /></div>} />) : <Empty>Нет сохранённых публикаций G-Sign.</Empty>}</Result>
     {notice && <p role="status">{notice}</p>}
   </>;
 }

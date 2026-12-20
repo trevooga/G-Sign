@@ -263,3 +263,43 @@ func TestUnconfirmedPublication(t *testing.T) {
 		t.Fatal(published, states, e)
 	}
 }
+
+func TestVerifyPublicationIsAccountScopedAndReadOnly(t *testing.T) {
+	a := connectApp(t)
+	if e := a.saveConnect(connectSession{Tokens: "saved", Account: "A"}); e != nil {
+		t.Fatal(e)
+	}
+	ref := deliveryKey("A", 1)
+	if e := a.Store.Put(ref, []byte(`{"marker":"ref"}`)); e != nil {
+		t.Fatal(e)
+	}
+	seen := 0
+	a.Connect = bridgeFunc(func(_ context.Context, m map[string]any) (connect.Result, error) {
+		if m["action"] != "verify" || m["marker"] != "ref" {
+			t.Fatal(m)
+		}
+		seen++
+		if seen == 1 {
+			return connect.Result{WorkoutID: 42}, nil
+		}
+		return connect.Result{}, nil
+	})
+	if e := a.VerifyPublication(context.Background(), deliveryKey("B", 1)); e == nil || seen != 0 {
+		t.Fatal(e)
+	}
+	if e := a.VerifyPublication(context.Background(), ref); e != nil {
+		t.Fatal(e)
+	}
+	plans := []model.Plan{{ID: 1}}
+	_, states, e := a.PublicationStates(plans)
+	if e != nil || states["1"] != "published" {
+		t.Fatal(states, e)
+	}
+	if e := a.VerifyPublication(context.Background(), ref); e != ErrNotConfirmed {
+		t.Fatal(e)
+	}
+	pub, states, e := a.PublicationStates(plans)
+	if e != nil || pub["1"] || states["1"] != "unknown" {
+		t.Fatal(states, e)
+	}
+}

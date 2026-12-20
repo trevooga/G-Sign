@@ -7,7 +7,8 @@ import (
 
 // The keys are registered ServeMux patterns, never user-supplied paths.
 var perMinute = map[string]int{
-	"POST /api/connect/login": 10, "PUT /api/garmin-key": 10,
+	"POST /api/connect/publications/{ref}/verify": 12,
+	"POST /api/connect/login":                     10, "PUT /api/garmin-key": 10,
 	"POST /api/sync": 12, "POST /api/history": 8,
 	"POST /api/plans/{id}/send": 20, "POST /api/plans/{id}/fit-message": 20,
 	"POST /api/coaching/invitations": 20, "POST /api/coaching/relationships/{id}/assignments": 60,

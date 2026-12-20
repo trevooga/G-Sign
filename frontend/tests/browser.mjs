@@ -1111,6 +1111,53 @@ try {
   assert.equal(await check.evaluate(() => window.maxTabWidth), 390);
   await tabs.close();
 
+  stage('mobile: согласие на доступ, изменение разрешений и сохранение отдельной копии');
+  const privacy = await browser.newContext({ baseURL, viewport: { width: 360, height: 780 }, hasTouch: true });
+  await privacy.route('https://telegram.org/js/telegram-web-app.js*', route => route.fulfill({ body: '', contentType: 'application/javascript' }));
+  const athlete = { id: 'runner', name: 'Спортсмен', trainer: false };
+  const relationship = { id: 8, coach, athlete, status: 'pending' };
+  const original = { id: 3, title: 'Исходный бег', date: todayIso, minutes: 25 };
+  const proposal = { id: 9, relation_id: 8, from_coach: true, status: 'pending', replaces_plan_id: 3,
+    original, plan: { ...original, title: 'Бег с изменениями', minutes: 45 } };
+  let copied = false;
+  await privacy.route('**/api/coaching', route => route.fulfill({ json: {
+    profile: athlete, relationships: [relationship], assignments: relationship.status === 'active' && !copied ? [proposal] : [],
+  } }));
+  await privacy.route('**/api/coaching/invitations/8', route => {
+    const body = route.request().postDataJSON();
+    relationship.status = body.accept ? 'active' : 'revoked';
+    relationship.restrictions = body.restrictions;
+    return route.fulfill({ json: body });
+  });
+  await privacy.route('**/api/coaching/relationships/8/access', route => {
+    relationship.restrictions = route.request().postDataJSON();
+    return route.fulfill({ json: relationship.restrictions });
+  });
+  await privacy.route('**/api/coaching/assignments/9', route => {
+    const body = route.request().postDataJSON();
+    copied = body.accept && body.as_copy;
+    return route.fulfill({ json: { status: 'accepted' } });
+  });
+  const share = await privacy.newPage();
+  monitor(share);
+  await share.goto('/?section=coaching');
+  await expect(share.getByLabel('GPS-маршруты активностей')).not.toBeChecked();
+  await share.getByRole('button', { name: 'Принять приглашение' }).tap();
+  await share.getByRole('button', { name: 'Доступ тренера' }).tap();
+  assert.equal(relationship.restrictions.hide_routes, true);
+  await share.getByLabel('Комментарии и оценки нагрузки').uncheck();
+  await share.getByRole('button', { name: 'Сохранить доступ' }).tap();
+  await expect(share.getByText('Доступ тренера обновлён.')).toBeVisible();
+  assert.equal(relationship.restrictions.hide_feedback, true);
+  await share.getByRole('button', { name: /Исходный план/ }).tap();
+  await expect(share.getByText(/25 мин/)).toBeVisible();
+  await noHorizontalOverflow(share, 'athlete permissions');
+  await axe(share, 'athlete permissions');
+  await share.getByRole('button', { name: 'Сохранить отдельно' }).tap();
+  await expect(nav(share, 'Тренировки')).toHaveAttribute('aria-current', 'page');
+  assert.equal(copied, true);
+  await privacy.close();
+
   assert.deepEqual(failures, [], 'Browser console, page and network errors');
   console.log(`\n✓ G-Sign React UI: все браузерные проверки пройдены (${stages.length} сценариев).`);
   console.log('  Покрыто: тёмная тема, Telegram bridge, обзор/виджеты/tooltip, масштаб жестами + press-only графики, свайп модалок вниз (mouse/touch, armed, heading/chrome), overlay/Escape/фокус, вложенные Confirm, FAB-меню и создание плана, sport-tinted карточки/эмодзи, G-Sign-метка и 12 этапов, свёрнутая карта плана и actions FAB, FIT/completion/удаление, heatmap, coaching, настройки и Garmin MFA, mobile pinch/touch-сценарии.');

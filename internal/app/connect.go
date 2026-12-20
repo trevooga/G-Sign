@@ -361,6 +361,8 @@ func (a *App) PublicationStates(plans []model.Plan) (map[string]bool, map[string
 		raw, err := json.Marshal(payload)
 		hash := sha256.Sum256(raw)
 		switch {
+		case d.Hash == "":
+			states[key] = "published"
 		case e != nil || err != nil || d.Hash != hex.EncodeToString(hash[:]) || d.Date != "" && d.Date != p.Date:
 			states[key] = "outdated"
 		case d.ScheduleID <= 0 || d.Date == "":
@@ -468,6 +470,15 @@ func (a *App) Publications() ([]Publication, error) {
 // A publication remains deletable after its local plan has been removed. The
 // reference binds both the current Garmin account and this tenant's own ledger.
 func (a *App) DeletePublication(ctx context.Context, ref string) error {
+	return a.publicationAction(ctx, ref, false)
+}
+
+var ErrNotConfirmed = errors.New("Публикация не найдена в библиотеке Garmin")
+
+func (a *App) VerifyPublication(ctx context.Context, ref string) error {
+	return a.publicationAction(ctx, ref, true)
+}
+func (a *App) publicationAction(ctx context.Context, ref string, verify bool) error {
 	if a.Config.Demo {
 		return ErrDemoCredentials
 	}
@@ -480,7 +491,7 @@ func (a *App) DeletePublication(ctx context.Context, ref string) error {
 		return e
 	}
 	if s.Tokens == "" {
-		return errors.New("Подключите Garmin Connect для удаления публикации")
+		return errors.New("Подключите Garmin Connect для работы с публикациями")
 	}
 	prefix := publicationPrefix(s.Account)
 	if !strings.HasPrefix(ref, prefix) {
@@ -495,11 +506,42 @@ func (a *App) DeletePublication(ctx context.Context, ref string) error {
 		return e
 	}
 	if len(b) == 0 {
+		if verify {
+			return ErrNotConfirmed
+		}
 		return nil
 	}
 	var d Delivery
 	if json.Unmarshal(b, &d) != nil || d.Marker == "" {
 		return errors.New("Нет безопасной ссылки на тренировку Garmin")
+	}
+	if verify {
+		r, err := a.callConnect(ctx, &s, map[string]any{"action": "verify", "workout_id": d.WorkoutID, "marker": d.Marker, "lookup_name": d.Title})
+		if err != nil {
+			return err
+		}
+		if r.WorkoutID == d.WorkoutID && r.WorkoutID > 0 {
+			return nil
+		}
+		// Keep the marker for safe retry. An ID recovered after a lost response
+		// says nothing about the remote payload or delivery to a device.
+		d.WorkoutID = r.WorkoutID
+		d.ScheduleID = 0
+		d.Date = ""
+		d.Hash = ""
+		d.Queued = false
+		d.UpdatedAt = ""
+		raw, err := json.Marshal(d)
+		if err != nil {
+			return err
+		}
+		if err = a.Store.Put(ref, raw); err != nil {
+			return err
+		}
+		if r.WorkoutID <= 0 {
+			return ErrNotConfirmed
+		}
+		return nil
 	}
 	r, e := a.callConnect(ctx, &s, map[string]any{"action": "delete", "workout_id": d.WorkoutID, "schedule_id": d.ScheduleID, "marker": d.Marker, "lookup_name": d.Title})
 	if e != nil {

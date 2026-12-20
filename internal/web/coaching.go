@@ -97,6 +97,9 @@ func coachingRoutes(api *http.ServeMux, a *app.App) {
 				fail(w, 409, "Связи изменились. Обновите список")
 				return
 			}
+			if uid == rel.CoachID && rel.Restrictions.HidePlans {
+				items[i].Original = nil
+			}
 			if items[i].FromCoach {
 				groups[rel.AthleteID] = append(groups[rel.AthleteID], &items[i])
 			}
@@ -374,6 +377,11 @@ func coachingRoutes(api *http.ServeMux, a *app.App) {
 			return
 		}
 		if item.Status != "pending" {
+			if (item.Status == "accepted") != in.Accept {
+				fail(w, 409, "По предложению уже принято другое решение")
+				return
+			}
+			item.Original = nil
 			reply(w, 200, item)
 			return
 		}

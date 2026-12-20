@@ -13,7 +13,7 @@ def not_found(exc):
     return 'NotFound' in type(exc).__name__ or getattr(getattr(exc, 'response', None), 'status_code', 0) == 404
 
 
-def delete_plan(api, req):
+def find_owned_plan(api, req):
     wid = int(req.get('workout_id') or 0)
     marker = req['marker']
     if not wid:
@@ -42,6 +42,14 @@ def delete_plan(api, req):
         except Exception as exc:
             if not not_found(exc):
                 raise
+    return {'workout_id': wid if exists else 0}
+
+
+def delete_plan(api, req):
+    owned = find_owned_plan(api, req)
+    if 'error' in owned:
+        return owned
+    wid = owned['workout_id'] or req.get('workout_id')
     sid = req.get('schedule_id')
     if sid:
         try:
@@ -53,7 +61,7 @@ def delete_plan(api, req):
         except Exception as exc:
             if not not_found(exc):
                 raise
-    if exists:
+    if owned['workout_id']:
         try:
             api.delete_workout(wid)
         except Exception as exc:
@@ -91,6 +99,8 @@ def run(req, factory=None):
             if not isinstance(levels, list) or len(levels) > 10000:
                 raise ValueError('sleep levels limit')
             result['sleep'] = {'dailySleepDTO': raw.get('dailySleepDTO') or {}, 'sleepLevels': levels}
+        elif action == 'verify':
+            result.update(find_owned_plan(api, req))
         elif action == 'delete':
             result.update(delete_plan(api, req))
         elif action == 'devices':
