@@ -181,6 +181,7 @@ func (s *Store) Plans() ([]model.Plan, error) {
 		}
 		if len(extra) > 0 {
 			var detail struct {
+				Version             int64          `json:"version"`
 				Kind                string         `json:"kind"`
 				CoachID             string         `json:"coach_id"`
 				AssignmentID        int64          `json:"assignment_id"`
@@ -192,6 +193,7 @@ func (s *Store) Plans() ([]model.Plan, error) {
 			if e = json.Unmarshal(extra, &detail); e != nil {
 				return nil, e
 			}
+			p.Version = detail.Version
 			p.Kind = detail.Kind
 			p.CoachID = detail.CoachID
 			p.AssignmentID = detail.AssignmentID
@@ -298,16 +300,17 @@ func planInTx(tx *sql.Tx, id int64) (model.Plan, error) {
 	return scanPlan(tx.QueryRow("SELECT date,title,minutes,notes,details FROM plans WHERE id=?", id), id)
 }
 func (s *Store) UpdatePlan(p model.Plan) error {
-	b, e := json.Marshal(p)
-	if e != nil {
-		return e
-	}
 	tx, e := s.db.Begin()
 	if e != nil {
 		return e
 	}
 	defer tx.Rollback()
 	old, e := planInTx(tx, p.ID)
+	if e != nil {
+		return e
+	}
+	p.Version = old.Version + 1
+	b, e := json.Marshal(p)
 	if e != nil {
 		return e
 	}

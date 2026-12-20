@@ -62,6 +62,7 @@ func planRoutes(api *http.ServeMux, a *app.App) {
 			internal(w, e)
 			return
 		}
+		p.Version++
 		a.InvalidateForecast()
 		reply(w, 200, p)
 	}))

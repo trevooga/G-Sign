@@ -127,9 +127,11 @@ export function WatchDelivery({ plan, onPublished, initiallyOpen = false }: { pl
   return <section className="forecast stack">
     <Result query={devices}>{items => !items?.length ? <Empty>В Garmin Connect нет доступных устройств.</Empty> :
       <Form submit="Сохранить в Garmin и отправить на часы" onSubmit={async values => {
-        const result = await api<{ message: string }>(`plans/${plan.id}/send`, 'POST', { device_id: String(values.get('device')) });
-        setNotice(result.message);
-        await onPublished();
+        setNotice('');
+        try {
+          const result = await api<{ message: string }>(`plans/${plan.id}/send`, 'POST', { device_id: String(values.get('device')) });
+          setNotice(result.message);
+        } finally { await onPublished(); }
       }}>
         <Field label="Часы для тренировки"><select name="device">{items.map(device => <option key={device.id} value={device.id}>{device.name}</option>)}</select></Field>
         <p className="muted text-sm">План будет добавлен в календарь Garmin на {plan.date}. Время суток в Garmin не передаётся.</p>

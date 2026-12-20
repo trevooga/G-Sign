@@ -106,6 +106,7 @@ func Handler(a *app.App) http.Handler {
 		if !decode(w, r, &p) {
 			return
 		}
+		p.Version = 0
 		p.CoachID = ""
 		p.AssignmentID = 0
 		p.Completed = false
@@ -179,6 +180,10 @@ func Handler(a *app.App) http.Handler {
 			fail(w, 404, "План не найден")
 			return
 		}
+		if p.Version != old.Version {
+			fail(w, 409, "План изменился. Откройте свежую версию перед сохранением.")
+			return
+		}
 		p.CoachID = old.CoachID
 		p.AssignmentID = old.AssignmentID
 		p.ID = id
@@ -198,6 +203,7 @@ func Handler(a *app.App) http.Handler {
 			}
 			return
 		}
+		p.Version++
 		a.InvalidateForecast()
 		reply(w, 200, p)
 	}))

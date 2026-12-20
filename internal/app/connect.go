@@ -291,10 +291,13 @@ func (a *App) DeliverPlan(ctx context.Context, id int64, device string) (Deliver
 			return d, e
 		}
 	}
-	if d.Date != p.Date {
+	if d.Date != p.Date || d.ScheduleID <= 0 {
 		r, err := a.callConnect(ctx, &s, map[string]any{"action": "schedule", "workout_id": d.WorkoutID, "schedule_id": d.ScheduleID, "date": p.Date})
 		if err != nil {
 			return d, err
+		}
+		if r.ScheduleID <= 0 {
+			return d, errors.New("Garmin не подтвердил запись в календаре")
 		}
 		d.ScheduleID = r.ScheduleID
 		d.Date = p.Date
@@ -324,29 +327,50 @@ func (a *App) DeliverPlan(ctx context.Context, id int64, device string) (Deliver
 	return d, nil
 }
 
-func (a *App) PublishedPlans(plans []model.Plan) (map[string]bool, error) {
-	out := map[string]bool{}
+// PublicationStates describes the last acknowledgement, never physical watch delivery.
+func (a *App) PublicationStates(plans []model.Plan) (map[string]bool, map[string]string, error) {
+	published := map[string]bool{}
+	states := map[string]string{}
 	if a.Config.Demo {
-		return out, nil
+		return published, states, nil
 	}
-	s, e := a.connectSession()
-	if e != nil {
-		return out, e
+	session, err := a.connectSession()
+	if err != nil || session.Account == "" {
+		return published, states, err
 	}
-	if s.Account == "" {
-		return out, nil
+	rows, err := a.Store.ValuesWithPrefix(publicationPrefix(session.Account))
+	if err != nil {
+		return nil, nil, err
 	}
 	for _, p := range plans {
-		b, e := a.Store.Get(deliveryKey(s.Account, p.ID))
-		if e != nil {
-			return out, e
+		b, ok := rows[deliveryKey(session.Account, p.ID)]
+		if !ok {
+			continue
 		}
-		if len(b) > 0 {
-			out[strconv.FormatInt(p.ID, 10)] = true
+		key := strconv.FormatInt(p.ID, 10)
+		var d Delivery
+		if json.Unmarshal(b, &d) != nil || d.Marker == "" || d.WorkoutID <= 0 {
+			states[key] = "unknown"
+			continue
+		}
+		published[key] = true
+		payload, e := connect.Payload(p, d.Marker)
+		raw, err := json.Marshal(payload)
+		hash := sha256.Sum256(raw)
+		switch {
+		case e != nil || err != nil || d.Hash != hex.EncodeToString(hash[:]) || d.Date != "" && d.Date != p.Date:
+			states[key] = "outdated"
+		case d.ScheduleID <= 0 || d.Date == "":
+			states[key] = "published"
+		case !d.Queued:
+			states[key] = "scheduled"
+		default:
+			states[key] = "queued"
 		}
 	}
-	return out, nil
+	return published, states, nil
 }
+
 func (a *App) DeleteGarminPlan(ctx context.Context, id int64) error {
 	if a.Config.Demo {
 		return ErrDemoCredentials

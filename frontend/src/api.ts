@@ -89,7 +89,7 @@ export type Target = { type: string; low?: number; high?: number; zone?: number 
 export type Step = { kind: string; name: string; duration: Criterion; target: Target; repeat: Criterion; steps?: Step[];
   notes?: string; equipment?: string; weight_kg?: number; effort?: number; tempo?: string };
 export type Workout = { sport: string; pool_length?: number; steps: Step[] };
-export type Plan = { id: number; date: string; time?: string; title: string; minutes: number; notes: string;
+export type Plan = { version?: number; id: number; date: string; time?: string; title: string; minutes: number; notes: string;
   kind?: string; workout?: Workout; completed?: boolean; completed_activity_id?: string; coach_id?: string; assignment_id?: number };
 export type Summary = { activities: number; training_seconds: number; distance: number; training_hr: number | null; sleep_seconds: number | null; hrv: number | null };
 export type Status = { demo: boolean; connected: boolean; running: boolean; progress: string; last_sync: string; error: string };
@@ -97,7 +97,7 @@ export type ConnectState = { available: boolean; connected: boolean; pending: bo
 export type Settings = { timezone: string; notifications: boolean };
 export type Dashboard = { days: Day[] | null; activities: Activity[] | null; plans: Plan[] | null; summary: Summary;
   settings: Settings; status: Status; today?: Day; today_date: string; last_sleep?: Day; upcoming_plans: Plan[] | null;
-  watch_delivery: ConnectState; published_plans?: Record<number, boolean>; coaches?: Record<string, string> };
+  watch_delivery: ConnectState; publication_states?: Record<number, "unknown" | "outdated" | "published" | "scheduled" | "queued">; published_plans?: Record<number, boolean>; coaches?: Record<string, string> };
 export type Profile = { id: string; username: string; name: string; avatar?: string; trainer: boolean };
 export type ProfileStats = { profile: Profile; steps: number | null; walking_meters: number; activities: number; longest: Activity;
   since: string; year: number; days: Day[] };
@@ -108,7 +108,7 @@ export type Detail = { kind: string; title: string; start: number; duration: num
   notes: string[] | null; day?: Day; metrics?: { name: string; value: number; unit: string }[]; route?: GeoPoint[]; fetched_at?: number };
 export type Feedback = { activity_id: string; comment: string; effort: number };
 export type Relationship = { id: number; status: string; coach: Profile; athlete: Profile };
-export type Assignment = { id: number; relation_id: number; from_coach: boolean; status: string; plan: Plan; plan_id?: number;
+export type Assignment = { original?: Plan; id: number; relation_id: number; from_coach: boolean; status: string; plan: Plan; plan_id?: number;
   replaces_plan_id?: number; completed?: boolean; client_state?: string; client_change?: string; client_changed_at?: string;
   delivery?: { queued_at?: string; error?: string } };
 export type CoachingData = { profile: Profile; relationships: Relationship[]; assignments: Assignment[] };

@@ -67,7 +67,7 @@ function PlanCard({ plan, onOpen }: { plan: Plan; onOpen: () => void }) {
 export function PlanEditorDialog({ initial, data, close, change }: { initial: Plan; data: Dashboard; close: () => void; change: () => Promise<unknown> }) {
   return <Modal title={initial.id ? 'Редактировать тренировку' : 'Новая тренировка'} close={close} wide>
     <PlanEditor initial={initial} today={data.today_date} timezone={data.settings.timezone} save={async plan => {
-      await api(initial.id ? `plans/${initial.id}` : 'plans', initial.id ? 'PUT' : 'POST', plan);
+      await api(initial.id ? `plans/${initial.id}` : 'plans', initial.id ? 'PUT' : 'POST', { ...plan, version: initial.version ?? 0 });
       close();
       await change();
     }} />
@@ -83,6 +83,11 @@ export function PlanDialog({ plan, close, data, edit, openActivity, change }: {
   const [notice, setNotice] = useState('');
   const p = data.plans?.find(item => item.id === plan.id) ?? plan;
   const published = data.published_plans?.[p.id];
+  const state = data.publication_states?.[p.id];
+  const label = state ? {
+    unknown: 'Публикация в Garmin не подтверждена', outdated: 'В Garmin другая версия',
+    published: 'В библиотеке Garmin', scheduled: 'В календаре Garmin', queued: 'Отправлено в очередь Garmin',
+  }[state] : published ? 'В Garmin' : '';
   const run = async (action: () => Promise<unknown>) => {
     setNotice('');
     try { await action(); } catch (reason) { setNotice(reason instanceof Error ? reason.message : String(reason)); }
@@ -127,7 +132,7 @@ export function PlanDialog({ plan, close, data, edit, openActivity, change }: {
     <div className="actions"><Sport type={p.workout?.sport} kind={p.kind} />
       {p.coach_id && <span className="pill">Тренер · {data.coaches?.[p.coach_id] ?? p.coach_id}</span>}
       {p.completed && <span className="pill">✓ Выполнена</span>}
-      {published && data.watch_delivery.connected && <span className="pill">В Garmin</span>}
+      {label && data.watch_delivery.connected && <span className="pill">{label}</span>}
     </div>
     {p.workout && <WorkoutPreview workout={p.workout} collapsible />}
     <Forecast plan={p} today={data.today_date} timezone={data.settings.timezone} />

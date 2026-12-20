@@ -140,8 +140,17 @@ func (s *Store) ActiveRelation(coach, athlete int64) bool {
 	e := s.db.QueryRow("SELECT count(*) FROM relationships WHERE coach_id=? AND athlete_id=? AND status='active'", coach, athlete).Scan(&n)
 	return e == nil && n > 0
 }
+
+// Embedded Plan keeps the on-disk JSON readable by older versions.
+type offerData struct {
+	model.Plan
+	Original *model.Plan `json:"original,omitempty"`
+}
+
+var ErrPlanConflict = errors.New("План изменён, удалён или уже выполнен. Можно сохранить предложение отдельно")
+
 func (s *Store) AddAssignment(a model.Assignment) (int64, error) {
-	b, e := json.Marshal(a.Plan)
+	b, e := json.Marshal(offerData{a.Plan, a.Original})
 	if e != nil {
 		return 0, e
 	}
@@ -156,7 +165,10 @@ func (s *Store) Assignment(id int64) (model.Assignment, error) {
 	var b []byte
 	e := s.db.QueryRow("SELECT id,relation_id,sender_id,status,data,plan_id,replaces_plan_id,created FROM assignments WHERE id=?", id).Scan(&a.ID, &a.RelationID, &a.SenderID, &a.Status, &b, &a.PlanID, &a.ReplacesPlanID, &a.Created)
 	if e == nil {
-		e = json.Unmarshal(b, &a.Plan)
+		var data offerData
+		e = json.Unmarshal(b, &data)
+		a.Plan = data.Plan
+		a.Original = data.Original
 	}
 	return a, e
 }
@@ -195,13 +207,22 @@ func (s *Store) Assignments(uid int64) ([]model.Assignment, error) {
 	return out, nil
 }
 func (s *Store) DecideAssignment(id int64, status string, planID int64) error {
-	_, e := s.db.Exec("UPDATE assignments SET status=?,plan_id=? WHERE id=? AND status='pending'", status, planID, id)
+	r, e := s.db.Exec("UPDATE assignments SET status=?,plan_id=? WHERE id=? AND status='pending'", status, planID, id)
+	if e == nil {
+		n, err := r.RowsAffected()
+		if err != nil {
+			return err
+		}
+		if n != 1 {
+			return sql.ErrNoRows
+		}
+	}
 	return e
 }
 
 // ImportAssignment makes retries safe even if updating the shared inbox fails.
 // A replacement updates the existing plan only after athlete approval.
-func (s *Store) ImportAssignment(id int64, p model.Plan, replaces int64) (int64, error) {
+func (s *Store) ImportAssignment(id int64, p model.Plan, replaces int64, original *model.Plan) (int64, error) {
 	tx, e := s.db.Begin()
 	if e != nil {
 		return 0, e
@@ -214,6 +235,31 @@ func (s *Store) ImportAssignment(id int64, p model.Plan, replaces int64) (int64,
 	}
 	if !errors.Is(e, sql.ErrNoRows) {
 		return 0, e
+	}
+	p.Version = 0
+	if replaces > 0 {
+		old, err := planInTx(tx, replaces)
+		if errors.Is(err, sql.ErrNoRows) {
+			return 0, ErrPlanConflict
+		}
+		if err != nil {
+			return 0, err
+		}
+		if original == nil || original.ID != replaces || old.Completed || old.CompletedActivityID != "" || original.Version != old.Version || original.AssignmentID != old.AssignmentID {
+			return 0, ErrPlanConflict
+		}
+		before, err := model.PlanDigest(*original)
+		if err != nil {
+			return 0, err
+		}
+		now, err := model.PlanDigest(old)
+		if err != nil {
+			return 0, err
+		}
+		if before != now {
+			return 0, ErrPlanConflict
+		}
+		p.Version = old.Version + 1
 	}
 	p.ID = 0
 	p.Completed = false
@@ -292,7 +338,7 @@ func (s *Store) EndorseProposal(item model.Assignment, coach int64) (int64, erro
 	if n == 0 {
 		return 0, nil
 	}
-	b, e := json.Marshal(item.Plan)
+	b, e := json.Marshal(offerData{item.Plan, item.Original})
 	if e != nil {
 		return 0, e
 	}

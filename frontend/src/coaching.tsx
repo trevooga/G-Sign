@@ -94,7 +94,7 @@ export function Coaching({ data, query, change, openActivity, workouts }: { data
           save={async plan => {
             await api(`coaching/relationships/${dialog.relation.id}/assignments`, 'POST', { plan: {
               ...plan, id: 0, completed: false, completed_activity_id: undefined, coach_id: undefined, assignment_id: undefined,
-            }, replaces_plan_id: dialog.plan?.id ?? 0 });
+            }, base_version: dialog.plan?.version, replaces_plan_id: dialog.plan?.id ?? 0 });
             close(); await update(); setNotice('Предложение отправлено.');
           }} />
       </Modal>}
@@ -123,6 +123,11 @@ function AssignmentCard({ item, rel, me, update, workouts, timezone, setNotice }
       <p className="muted">{dateText(item.plan.date)}{item.plan.time && ` · ${item.plan.time}`} · {status}</p>
       <p className="muted text-sm">{coach ? `Спортсмен · ${rel.athlete.name || rel.athlete.username || rel.athlete.id}` : `Тренер · ${rel.coach.name || rel.coach.username || rel.coach.id}`}</p>
       {item.replaces_plan_id ? <p className="pill">Изменение плана №{item.replaces_plan_id}</p> : null}
+      {item.original && <Fold title={`Исходный план · ${item.original.title}`}>
+        <p>{dateText(item.original.date)} {item.original.time} · {item.original.minutes} мин</p>
+        {item.original.workout && <WorkoutPreview workout={item.original.workout} />}
+        {item.original.notes && <p className="preserve-lines">{item.original.notes}</p>}
+      </Fold>}
       {item.plan.workout && <WorkoutPreview workout={item.plan.workout} />}
       {item.plan.notes && <p className="preserve-lines">{item.plan.notes}</p>}
       {clientChange && <p>{clientChange}</p>}
@@ -132,6 +137,11 @@ function AssignmentCard({ item, rel, me, update, workouts, timezone, setNotice }
       {item.delivery?.error && <p className="error">{item.delivery.error}</p>}
       {item.completed && <p>✓ Выполнена</p>}
       {rel.status === 'active' && <div className="actions">
+        {item.status === 'pending' && item.from_coach && !coach && !!item.replaces_plan_id &&
+          <ActionButton action={async () => {
+            await api(`coaching/assignments/${item.id}`, 'PUT', { accept: true, as_copy: true });
+            await update(); workouts();
+          }}>Сохранить отдельно</ActionButton>}
         {item.status === 'pending' && (item.from_coach ? !coach : coach) && (!coach || me.trainer) &&
           [true, false].map(accept => <ActionButton key={String(accept)} tone={accept ? 'primary' : undefined}
             action={async () => { await api(`coaching/assignments/${item.id}`, 'PUT', { accept });

@@ -23,6 +23,7 @@ type AssignmentDelivery struct {
 	Error    string `json:"error,omitempty"`
 }
 type Assignment struct {
+	Original        *Plan              `json:"original,omitempty"`
 	ClientState     string             `json:"client_state,omitempty"`
 	ClientChange    string             `json:"client_change,omitempty"`
 	ClientChangedAt string             `json:"client_changed_at,omitempty"`

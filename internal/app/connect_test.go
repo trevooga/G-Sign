@@ -239,3 +239,17 @@ func TestLastWatchIsAccountScopedAndNeverGuessedFromMultipleDevices(t *testing.T
 		t.Fatal("sole device fallback failed", e)
 	}
 }
+
+func TestUnconfirmedPublication(t *testing.T) {
+	a := connectApp(t)
+	if e := a.saveConnect(connectSession{Tokens: "fake", Account: "A"}); e != nil {
+		t.Fatal(e)
+	}
+	if e := a.Store.Put(deliveryKey("A", 1), []byte(`{"marker":"ref"}`)); e != nil {
+		t.Fatal(e)
+	}
+	published, states, e := a.PublicationStates([]model.Plan{{ID: 1}})
+	if e != nil || published["1"] || states["1"] != "unknown" {
+		t.Fatal(published, states, e)
+	}
+}

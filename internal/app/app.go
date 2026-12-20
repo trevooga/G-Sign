@@ -399,7 +399,7 @@ func (a *App) Snapshot(days int) (map[string]any, error) {
 			upcoming = append(upcoming, p)
 		}
 	}
-	published, e := a.PublishedPlans(plans)
+	published, states, e := a.PublicationStates(plans)
 	if e != nil {
 		return nil, e
 	}
@@ -422,5 +422,5 @@ func (a *App) Snapshot(days int) (map[string]any, error) {
 			}
 		}
 	}
-	return map[string]any{"coaches": coachLabels, "published_plans": published, "days": ds, "activities": as, "plans": plans, "summary": model.Aggregate(ds, as, days), "settings": st, "status": status, "today": today, "today_date": todayDate, "last_sleep": lastSleep, "upcoming_plans": upcoming, "watch_delivery": a.ConnectStatus()}, nil
+	return map[string]any{"coaches": coachLabels, "publication_states": states, "published_plans": published, "days": ds, "activities": as, "plans": plans, "summary": model.Aggregate(ds, as, days), "settings": st, "status": status, "today": today, "today_date": todayDate, "last_sleep": lastSleep, "upcoming_plans": upcoming, "watch_delivery": a.ConnectStatus()}, nil
 }

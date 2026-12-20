@@ -9,6 +9,7 @@ import (
 // PlanDigest excludes local identity, provenance and completion bookkeeping.
 func PlanDigest(p Plan) (string, error) {
 	p.ID = 0
+	p.Version = 0
 	p.CoachID = ""
 	p.AssignmentID = 0
 	p.Completed = false

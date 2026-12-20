@@ -2,6 +2,7 @@ package web
 
 import (
 	"encoding/json"
+	"errors"
 	"g-sign/internal/app"
 	"g-sign/internal/model"
 	"g-sign/internal/store"
@@ -234,8 +235,9 @@ func coachingRoutes(api *http.ServeMux, a *app.App) {
 			return
 		}
 		var in struct {
-			Plan     model.Plan `json:"plan"`
-			Replaces int64      `json:"replaces_plan_id"`
+			Plan        model.Plan `json:"plan"`
+			BaseVersion *int64     `json:"base_version"`
+			Replaces    int64      `json:"replaces_plan_id"`
 		}
 		if !decode(w, r, &in) {
 			return
@@ -255,6 +257,8 @@ func coachingRoutes(api *http.ServeMux, a *app.App) {
 			fail(w, 400, "Добавьте шаги тренировки для отправки на часы")
 			return
 		}
+		in.Plan.Version = 0
+		var original *model.Plan
 		in.Plan.ID = 0
 		in.Plan.Completed = false
 		in.Plan.CompletedActivityID = ""
@@ -274,14 +278,19 @@ func coachingRoutes(api *http.ServeMux, a *app.App) {
 				fail(w, 503, "Повторите позже")
 				return
 			}
-			_, e = athlete.Store.Plan(in.Replaces)
+			base, e := athlete.Store.Plan(in.Replaces)
 			release()
 			if e != nil {
 				fail(w, 404, "Исходный план не найден")
 				return
 			}
+			if base.Completed || (in.BaseVersion != nil && *in.BaseVersion != base.Version) {
+				fail(w, 409, "Исходный план изменился или выполнен. Откройте его заново.")
+				return
+			}
+			original = &base
 		}
-		id, e := s.AddAssignment(model.Assignment{RelationID: rel.ID, SenderID: uid, Plan: in.Plan, ReplacesPlanID: in.Replaces})
+		id, e := s.AddAssignment(model.Assignment{Original: original, RelationID: rel.ID, SenderID: uid, Plan: in.Plan, ReplacesPlanID: in.Replaces})
 		if e != nil {
 			internal(w, e)
 			return
@@ -310,6 +319,7 @@ func coachingRoutes(api *http.ServeMux, a *app.App) {
 		}
 		var in struct {
 			Accept bool `json:"accept"`
+			Copy   bool `json:"as_copy"`
 		}
 		if !decode(w, r, &in) {
 			return
@@ -346,7 +356,15 @@ func coachingRoutes(api *http.ServeMux, a *app.App) {
 				}
 				item.Plan.CoachID = coach.PublicID
 				item.Plan.AssignmentID = item.ID
-				pid, e = a.Store.ImportAssignment(item.ID, item.Plan, item.ReplacesPlanID)
+				target := item.ReplacesPlanID
+				if in.Copy {
+					target = 0
+				}
+				pid, e = a.Store.ImportAssignment(item.ID, item.Plan, target, item.Original)
+				if errors.Is(e, store.ErrPlanConflict) {
+					fail(w, 409, e.Error())
+					return
+				}
 				if e != nil {
 					internal(w, e)
 					return
