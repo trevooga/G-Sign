@@ -75,35 +75,26 @@ func (s *Store) Relationship(id int64) (model.Relationship, error) {
 	return r, e
 }
 func (s *Store) Relationships(uid int64) ([]model.Relationship, error) {
-	rows, e := s.db.Query("SELECT id,coach_id,athlete_id,status FROM relationships WHERE (coach_id=? OR athlete_id=?) AND status<>'revoked' ORDER BY id", uid, uid)
+	rows, e := s.db.Query(`SELECT r.id,r.coach_id,r.athlete_id,r.status,
+ c.public_id,c.username,c.name,c.avatar,c.trainer,p.public_id,p.username,p.name,p.avatar,p.trainer
+ FROM relationships r JOIN profiles c ON c.user_id=r.coach_id JOIN profiles p ON p.user_id=r.athlete_id
+ WHERE (r.coach_id=? OR r.athlete_id=?) AND r.status<>'revoked' ORDER BY r.id`, uid, uid)
 	if e != nil {
 		return nil, e
 	}
+	defer rows.Close()
 	out := []model.Relationship{}
 	for rows.Next() {
 		var r model.Relationship
-		if e = rows.Scan(&r.ID, &r.CoachID, &r.AthleteID, &r.Status); e != nil {
-			rows.Close()
+		c, p := &r.Coach, &r.Athlete
+		if e = rows.Scan(&r.ID, &r.CoachID, &r.AthleteID, &r.Status, &c.PublicID, &c.Username, &c.Name, &c.Avatar, &c.Trainer, &p.PublicID, &p.Username, &p.Name, &p.Avatar, &p.Trainer); e != nil {
 			return nil, e
 		}
+		c.UserID = r.CoachID
+		p.UserID = r.AthleteID
 		out = append(out, r)
 	}
-	e = rows.Err()
-	rows.Close()
-	if e != nil {
-		return nil, e
-	}
-	for i := range out {
-		out[i].Coach, e = s.Profile(out[i].CoachID)
-		if e != nil {
-			return nil, e
-		}
-		out[i].Athlete, e = s.Profile(out[i].AthleteID)
-		if e != nil {
-			return nil, e
-		}
-	}
-	return out, nil
+	return out, rows.Err()
 }
 func (s *Store) ChangeRelationship(id, uid int64, accept bool) error {
 	tx, e := s.db.Begin()
@@ -173,38 +164,32 @@ func (s *Store) Assignment(id int64) (model.Assignment, error) {
 	return a, e
 }
 func (s *Store) Assignments(uid int64) ([]model.Assignment, error) {
-	rows, e := s.db.Query("SELECT a.id FROM assignments a JOIN relationships r ON r.id=a.relation_id WHERE (r.coach_id=? OR r.athlete_id=?) AND r.status='active' ORDER BY a.created,a.id", uid, uid)
+	rows, e := s.db.Query(`SELECT a.id,a.relation_id,a.sender_id,a.status,a.data,a.plan_id,a.replaces_plan_id,a.created,
+ a.sender_id=r.coach_id,coalesce(d.queued_at,''),coalesce(d.error,'')
+ FROM assignments a JOIN relationships r ON r.id=a.relation_id LEFT JOIN assignment_delivery d ON d.assignment_id=a.id
+ WHERE (r.coach_id=? OR r.athlete_id=?) AND r.status='active' ORDER BY a.created,a.id`, uid, uid)
 	if e != nil {
 		return nil, e
 	}
-	ids := []int64{}
-	for rows.Next() {
-		var id int64
-		if e = rows.Scan(&id); e != nil {
-			rows.Close()
-			return nil, e
-		}
-		ids = append(ids, id)
-	}
-	e = rows.Err()
-	rows.Close()
-	if e != nil {
-		return nil, e
-	}
+	defer rows.Close()
 	out := []model.Assignment{}
-	for _, id := range ids {
-		a, e := s.Assignment(id)
-		if e != nil {
+	for rows.Next() {
+		var a model.Assignment
+		var b []byte
+		if e = rows.Scan(&a.ID, &a.RelationID, &a.SenderID, &a.Status, &b, &a.PlanID, &a.ReplacesPlanID, &a.Created, &a.FromCoach, &a.Delivery.QueuedAt, &a.Delivery.Error); e != nil {
 			return nil, e
 		}
-		r, e := s.Relationship(a.RelationID)
-		if e != nil {
+		var data offerData
+		if e = json.Unmarshal(b, &data); e != nil {
 			return nil, e
 		}
-		a.FromCoach = a.SenderID == r.CoachID
+		a.Plan = data.Plan
+		if a.Status == "pending" {
+			a.Original = data.Original
+		}
 		out = append(out, a)
 	}
-	return out, nil
+	return out, rows.Err()
 }
 func (s *Store) DecideAssignment(id int64, status string, planID int64) error {
 	r, e := s.db.Exec("UPDATE assignments SET status=?,plan_id=? WHERE id=? AND status='pending'", status, planID, id)
@@ -398,4 +383,87 @@ func (s *Store) AssignmentChange(id int64) (string, string, error) {
 		e = nil
 	}
 	return kind, at, e
+}
+
+func (s *Store) PendingImports(relation int64) (map[int64][]int64, error) {
+	rows, e := s.db.Query(`SELECT r.athlete_id,a.id FROM assignments a JOIN relationships r ON r.id=a.relation_id
+ WHERE a.status='pending' AND a.sender_id=r.coach_id AND r.status='active' AND (?=0 OR r.id=?)`, relation, relation)
+	if e != nil {
+		return nil, e
+	}
+	defer rows.Close()
+	result := map[int64][]int64{}
+	for rows.Next() {
+		var athlete, id int64
+		if e = rows.Scan(&athlete, &id); e != nil {
+			return nil, e
+		}
+		result[athlete] = append(result[athlete], id)
+	}
+	return result, rows.Err()
+}
+
+// Fetch all receipts, edits and local plans in one read per athlete.
+func (s *Store) AssignmentStates(items []*model.Assignment) error {
+	ids := make([][2]int64, len(items))
+	for i, a := range items {
+		ids[i] = [2]int64{a.ID, a.PlanID}
+	}
+	raw, e := json.Marshal(ids)
+	if e != nil {
+		return e
+	}
+	rows, e := s.db.Query(`WITH requested AS (SELECT key AS idx,json_extract(value,'$[0]') AS aid,json_extract(value,'$[1]') AS pid FROM json_each(?))
+ SELECT q.idx,coalesce(i.plan_id,q.pid),coalesce(c.kind,''),coalesce(c.changed_at,''),p.details,p.id
+ FROM requested q LEFT JOIN assignment_imports i ON i.assignment_id=q.aid
+ LEFT JOIN assignment_changes c ON c.assignment_id=q.aid LEFT JOIN plans p ON p.id=coalesce(i.plan_id,q.pid)`, string(raw))
+	if e != nil {
+		return e
+	}
+	defer rows.Close()
+	for rows.Next() {
+		var idx int
+		var pid int64
+		var change, at string
+		var content []byte
+		var found sql.NullInt64
+		if e = rows.Scan(&idx, &pid, &change, &at, &content, &found); e != nil {
+			return e
+		}
+		item := items[idx]
+		item.PlanID = pid
+		item.ClientChange = change
+		item.ClientChangedAt = at
+		if pid == 0 {
+			continue
+		}
+		if !found.Valid {
+			item.ClientState = "deleted"
+			continue
+		}
+		var p model.Plan
+		if len(content) > 0 {
+			if e = json.Unmarshal(content, &p); e != nil {
+				return e
+			}
+		}
+		if p.AssignmentID != item.ID {
+			item.ClientState = "replaced"
+			continue
+		}
+		item.Completed = p.Completed
+		before, e := model.PlanDigest(item.Plan)
+		if e != nil {
+			return e
+		}
+		after, e := model.PlanDigest(p)
+		if e != nil {
+			return e
+		}
+		item.ClientState = "original"
+		if before != after {
+			item.ClientState = "modified"
+		}
+	}
+	return rows.Err()
 }

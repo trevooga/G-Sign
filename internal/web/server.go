@@ -21,7 +21,10 @@ import (
 	"time"
 )
 
-func Handler(a *app.App) http.Handler {
+func Handler(a *app.App) http.Handler { return handler(a, false) }
+
+// Only PublicHandler passes verified after signature verification and tenant selection.
+func handler(a *app.App, verified bool) http.Handler {
 	mux := http.NewServeMux()
 	mux.HandleFunc("GET /{$}", serveFrontend)
 	mux.Handle("GET /assets/{file}", frontendAssets)
@@ -302,7 +305,7 @@ func Handler(a *app.App) http.Handler {
 	})
 
 	mux.Handle("/api/", http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-		if !a.Config.Demo {
+		if !a.Config.Demo && !verified {
 			if e := security.ValidateInitData(r.Header.Get("X-Telegram-Init-Data"), a.Config.BotToken, a.Config.Owner, time.Now()); e != nil {
 				fail(w, 401, "Откройте приложение заново через Telegram")
 				return

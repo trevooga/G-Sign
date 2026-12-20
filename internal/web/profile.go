@@ -25,7 +25,7 @@ func profileRoutes(api *http.ServeMux, a *app.App) {
 		reply(w, 202, map[string]string{"status": "started"})
 	})
 	api.HandleFunc("GET /api/profile", func(w http.ResponseWriter, r *http.Request) {
-		p, e := socialStore(a).EnsureProfile(a.Config.Owner)
+		p, e := socialStore(a).Profile(a.Config.Owner)
 		if e != nil {
 			internal(w, e)
 			return

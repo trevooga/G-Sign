@@ -23,13 +23,9 @@ func socialStore(a *app.App) *store.Store {
 
 // Caller has already verified the full initData signature and Telegram ID.
 func syncIdentity(a *app.App, r *http.Request) error {
-	s := socialStore(a)
-	_, e := s.EnsureProfile(a.Config.Owner)
-	if e != nil {
-		return e
-	}
 	if a.Config.Demo {
-		return nil
+		_, e := socialStore(a).EnsureProfile(a.Config.Owner)
+		return e
 	}
 	v, e := url.ParseQuery(r.Header.Get("X-Telegram-Init-Data"))
 	if e != nil {
@@ -48,29 +44,34 @@ func syncIdentity(a *app.App, r *http.Request) error {
 	if p, e := url.Parse(u.Photo); e == nil && p.Scheme == "https" && p.User == nil && (p.Hostname() == "t.me" || strings.HasSuffix(p.Hostname(), ".telegram.org") || strings.HasSuffix(p.Hostname(), ".telegram-cdn.org")) {
 		avatar = u.Photo
 	}
-	return s.UpdateIdentity(model.Profile{UserID: a.Config.Owner, Username: u.Username, Name: strings.TrimSpace(u.First + " " + u.Last), Avatar: avatar})
+	return a.SyncIdentity(model.Profile{UserID: a.Config.Owner, Username: u.Username, Name: strings.TrimSpace(u.First + " " + u.Last), Avatar: avatar})
 }
 func coachingRoutes(api *http.ServeMux, a *app.App) {
 	s := socialStore(a)
 	uid := a.Config.Owner
-	// Consent checks, decisions and revocations are serialized across tenants so
-	// an approval cannot race a revoked relationship or a duplicate HTTP request.
+	// Serialize decisions with revocations only for the affected relationship.
 	route := func(pattern string, fn http.HandlerFunc) {
 		api.HandleFunc(pattern, func(w http.ResponseWriter, r *http.Request) {
-			if a.Hub != nil {
-				if r.Method == "GET" {
-					a.Hub.CoachingMu.RLock()
-					defer a.Hub.CoachingMu.RUnlock()
-				} else {
-					a.Hub.CoachingMu.Lock()
-					defer a.Hub.CoachingMu.Unlock()
+			if a.Hub != nil && r.PathValue("id") != "" && strings.Contains(pattern, "/coaching/") {
+				rid, err := strconv.ParseInt(r.PathValue("id"), 10, 64)
+				if err == nil && rid > 0 {
+					if strings.Contains(pattern, "/coaching/assignments/") {
+						item, e := s.Assignment(rid)
+						if e != nil {
+							fail(w, 404, "Предложение не найдено")
+							return
+						}
+						rid = item.RelationID
+					}
+					unlock := a.Hub.LockRelation(rid)
+					defer unlock()
 				}
 			}
 			fn(w, r)
 		})
 	}
 	route("GET /api/coaching", func(w http.ResponseWriter, r *http.Request) {
-		p, e := s.EnsureProfile(uid)
+		p, e := s.Profile(uid)
 		if e != nil {
 			internal(w, e)
 			return
@@ -89,32 +90,40 @@ func coachingRoutes(api *http.ServeMux, a *app.App) {
 		for _, rel := range rels {
 			relMap[rel.ID] = rel
 		}
+		groups := map[int64][]*model.Assignment{}
 		for i := range items {
-			if !items[i].FromCoach {
-				continue
+			rel, ok := relMap[items[i].RelationID]
+			if !ok || rel.Status != "active" {
+				fail(w, 409, "Связи изменились. Обновите список")
+				return
 			}
-			rel := relMap[items[i].RelationID]
+			if items[i].FromCoach {
+				groups[rel.AthleteID] = append(groups[rel.AthleteID], &items[i])
+			}
+		}
+		for athleteID, group := range groups {
 			athlete := a
 			release := func() {}
 			if a.Hub != nil {
-				var err error
-				athlete, release, err = a.Hub.Acquire(rel.AthleteID)
-				if err != nil {
+				athlete, release, e = a.Hub.Acquire(athleteID)
+				if e != nil {
 					fail(w, 503, "Не удалось загрузить состояния тренировок")
 					return
 				}
-			} else if uid != rel.AthleteID {
+			} else if uid != athleteID {
 				continue
 			}
-			err := assignmentState(athlete, &items[i])
+			e = athlete.Store.AssignmentStates(group)
 			release()
-			if err != nil {
-				internal(w, err)
+			if e != nil {
+				internal(w, e)
 				return
 			}
-			items[i].Delivery, err = s.AssignmentDelivery(items[i].ID)
-			if err != nil {
-				internal(w, err)
+		}
+		// No lock spans tenant acquisition. Drop the whole stale snapshot on revocation.
+		for _, rel := range rels {
+			if rel.Status == "active" && !s.ActiveRelation(rel.CoachID, rel.AthleteID) {
+				fail(w, 409, "Доступ изменился. Обновите список")
 				return
 			}
 		}
@@ -168,6 +177,17 @@ func coachingRoutes(api *http.ServeMux, a *app.App) {
 		}
 		if !decode(w, r, &in) {
 			return
+		}
+		if !in.Accept && a.Hub != nil {
+			rel, err := s.Relationship(id)
+			if err != nil || (uid != rel.CoachID && uid != rel.AthleteID) {
+				fail(w, 404, "Связь не найдена")
+				return
+			}
+			if err = a.Hub.RecoverImports(id); err != nil {
+				internal(w, err)
+				return
+			}
 		}
 		if e = s.ChangeRelationship(id, uid, in.Accept); e != nil {
 			fail(w, 404, "Приглашение не найдено или уже обработано")
@@ -328,6 +348,30 @@ func coachingRoutes(api *http.ServeMux, a *app.App) {
 			reply(w, 200, item)
 			return
 		}
+		if uid == rel.AthleteID {
+			if !a.PlanMu.TryLock() {
+				fail(w, 409, "Дождитесь завершения операции с тренировкой")
+				return
+			}
+			defer a.PlanMu.Unlock()
+			imported, err := a.Store.AssignmentPlan(id)
+			if err != nil {
+				internal(w, err)
+				return
+			}
+			if imported > 0 {
+				if err = s.DecideAssignment(id, "accepted", imported); err != nil {
+					internal(w, err)
+					return
+				}
+				if !in.Accept {
+					fail(w, 409, "Тренировка уже принята")
+					return
+				}
+				reply(w, 200, map[string]any{"status": "accepted", "plan_id": imported})
+				return
+			}
+		}
 		status := "declined"
 		pid := int64(0)
 		if in.Accept {
@@ -410,7 +454,7 @@ func coachingRoutes(api *http.ServeMux, a *app.App) {
 		}
 		reply(w, 200, map[string]any{"activities": activities, "plans": plans, "feedback": feedback})
 	})
-	route("GET /api/coaching/relationships/{id}/activities/{activity}/detail", func(w http.ResponseWriter, r *http.Request) {
+	api.HandleFunc("GET /api/coaching/relationships/{id}/activities/{activity}/detail", func(w http.ResponseWriter, r *http.Request) {
 		rel, ok := relation(w, r)
 		if !ok {
 			return
@@ -431,6 +475,11 @@ func coachingRoutes(api *http.ServeMux, a *app.App) {
 			return
 		}
 		d, e := athlete.Detail(r.Context(), "activity", id, false)
+		// Never hold the consent lock across an external call. Recheck before disclosure.
+		if !s.ActiveRelation(uid, rel.AthleteID) {
+			fail(w, 404, "Доступ отозван")
+			return
+		}
 		if e != nil {
 			detailError(w, e)
 			return

@@ -7,6 +7,7 @@ import (
 	"fmt"
 	"g-sign/internal/app"
 	"g-sign/internal/model"
+	"net/http"
 	"net/http/httptest"
 	"strings"
 	"testing"
@@ -174,5 +175,21 @@ func TestProfileAggregatesOnlyWalkingAndAllStoredHistory(t *testing.T) {
 	}
 	if w.Code != 200 || data.Steps != 21000 || data.Walking != 2000 || data.Activities != 3 || len(data.Days) != 2 || data.Longest.ID != "2" {
 		t.Fatalf("bad totals: %+v status %d", data, w.Code)
+	}
+}
+
+func TestPlanWriteIsTenantLocal(t *testing.T) {
+	a, b := &app.App{}, &app.App{}
+	a.PlanMu.Lock()
+	defer a.PlanMu.Unlock()
+	for _, tc := range []struct {
+		tenant *app.App
+		code   int
+	}{{a, 409}, {b, 204}} {
+		w := httptest.NewRecorder()
+		planWrite(tc.tenant, func(w http.ResponseWriter, r *http.Request) { w.WriteHeader(204) })(w, httptest.NewRequest("PUT", "/", nil))
+		if w.Code != tc.code {
+			t.Fatal(w.Code)
+		}
 	}
 }

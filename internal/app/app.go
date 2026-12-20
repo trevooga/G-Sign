@@ -29,6 +29,9 @@ type Status struct {
 	Error     string `json:"error"`
 }
 type App struct {
+	PlanMu              sync.Mutex
+	identityMu          sync.Mutex
+	identity            model.Profile
 	Hub                 *Hub
 	Reader              provider.Reader
 	forecastMu          sync.Mutex

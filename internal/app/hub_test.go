@@ -45,3 +45,52 @@ func TestTenantEvictionPreservesDataAndActiveLeases(t *testing.T) {
 		t.Fatal("private mode bypass")
 	}
 }
+
+func TestRecoverAcceptedPlanAfterInboxFailure(t *testing.T) {
+	root := connectApp(t)
+	root.Config.Public = true
+	root.Config.Owner = 42
+	h, e := NewHub(root)
+	if e != nil {
+		t.Fatal(e)
+	}
+	defer h.Close()
+	rid, e := root.Store.Invite(42, 99)
+	if e != nil {
+		t.Fatal(e)
+	}
+	if e = root.Store.ChangeRelationship(rid, 99, true); e != nil {
+		t.Fatal(e)
+	}
+	id, e := root.Store.AddAssignment(model.Assignment{RelationID: rid, SenderID: 42})
+	if e != nil {
+		t.Fatal(e)
+	}
+	a, done, e := h.Acquire(99)
+	if e != nil {
+		t.Fatal(e)
+	}
+	pid, e := a.Store.ImportAssignment(id, model.Plan{AssignmentID: id}, 0, nil)
+	done()
+	if e != nil {
+		t.Fatal(e)
+	}
+	if e = h.Close(); e != nil {
+		t.Fatal(e)
+	}
+	restarted, e := NewHub(root)
+	if e != nil {
+		t.Fatal(e)
+	}
+	defer restarted.Close()
+	item, e := root.Store.Assignment(id)
+	if e != nil || item.Status != "accepted" || item.PlanID != pid {
+		t.Fatal(item, e)
+	}
+	if e = restarted.RecoverImports(rid); e != nil {
+		t.Fatal(e)
+	}
+	if e = root.Store.DecideAssignment(id, "declined", 0); e == nil {
+		t.Fatal("overwrote a committed decision")
+	}
+}

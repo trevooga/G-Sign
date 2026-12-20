@@ -18,14 +18,14 @@ var ErrAccess = errors.New("Доступ запрещён")
 // Hub owns one isolated application/database per authenticated Telegram user.
 // The legacy owner's database and encryption key stay at their original paths.
 type Hub struct {
-	CoachingMu sync.RWMutex
-	Root       *App
-	mu         sync.Mutex
-	entries    map[int64]*tenant
-	max        int
-	closed     bool
-	syncSlots  chan struct{}
-	runner     connect.Runner
+	relations [256]sync.Mutex
+	Root      *App
+	mu        sync.Mutex
+	entries   map[int64]*tenant
+	max       int
+	closed    bool
+	syncSlots chan struct{}
+	runner    connect.Runner
 }
 type tenant struct {
 	app  *App
@@ -43,6 +43,10 @@ func NewHub(root *App) (*Hub, error) {
 		return nil, e
 	}
 	h.entries[root.Config.Owner] = &tenant{app: root, used: time.Now()}
+	if e := h.RecoverImports(0); e != nil {
+		h.Close()
+		return nil, e
+	}
 	return h, nil
 }
 func userKey(master []byte, id int64) []byte {
@@ -107,6 +111,13 @@ func (h *Hub) Acquire(id int64) (*App, func(), error) {
 	t.used = time.Now()
 	var once sync.Once
 	return t.app, func() { once.Do(func() { h.mu.Lock(); t.refs--; t.used = time.Now(); h.mu.Unlock() }) }, nil
+}
+
+// Bounded stripes avoid retaining a mutex per historical relationship.
+func (h *Hub) LockRelation(id int64) func() {
+	m := &h.relations[uint64(id)%uint64(len(h.relations))]
+	m.Lock()
+	return m.Unlock
 }
 func (h *Hub) UserIDs() ([]int64, error) { return h.Root.Store.UserIDs() }
 func (h *Hub) Close() error {

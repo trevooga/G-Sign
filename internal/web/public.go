@@ -31,6 +31,6 @@ func PublicHandler(h *app.Hub) http.Handler {
 			return
 		}
 		defer release()
-		Handler(a).ServeHTTP(w, r)
+		handler(a, true).ServeHTTP(w, r)
 	})
 }
