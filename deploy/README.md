@@ -108,3 +108,29 @@ References: [Apache reverse proxy](https://httpd.apache.org/docs/2.4/howto/rever
 - Added `Workouts → Garmin publications` with deletion independent of the local plan. The signed production endpoint returned three tracked records; no real Garmin record was deleted during validation. An isolated UI stub displayed the delete button for an orphan publication without console errors.
 - Go race/vet, real offline Python protocol, 10 Python tests, 3 chart tests and browser-script syntax passed. Production HTTPS health, signed owner authentication, Telegram readiness and encryption key checks passed. Unsigned publications endpoint returned 401; deployed keyboard asset matched source.
 - A dedicated `gsign-ci` identity and root-owned deployment gateway were installed. `status` succeeds; arbitrary SSH commands are rejected. Repository creation and Actions secrets require GitHub CLI authorization; see `deploy/ci/README.md` for the deployment contract.
+
+## Stabilization release operations
+
+The updated receiver must be installed separately by the server administrator. A source deployment deliberately cannot replace the root-owned receiver. Review the diff, confirm OpenSSL 3 with CMS support and Python 3.11+ are installed, then install the reviewed deploy/ci/deploy.py as /usr/local/sbin/g-sign-ci-deploy with root ownership and mode 0755. Keep the existing SSH gateway and restricted CI identity.
+
+The receiver loads the image before stopping the single writer for a consistent multi-database snapshot. The application is unavailable during the snapshot and restart. Size temporary storage for the largest database, the uncompressed tar and its encrypted copy. Each database is copied with the SQLite backup API and checked with PRAGMA quick_check. The archive is encrypted with OpenSSL CMS AES-256-GCM and atomically published under /opt/g-sign/backups. A snapshot failure triggers the previous image and an authenticated health check. An image rollback never overwrites live databases.
+
+Provision a trusted RSA certificate as /etc/g-sign/recovery/backup.crt before the first deployment if the private key is managed offline. Otherwise a 3072-bit RSA key and certificate are generated once in that root-only directory. Move the private key to independent protected storage after validating recovery. The certificate remains on the host. Keep a separate offline copy of every master-<fingerprint>.key and the production environment file. If G_SIGN_ENCRYPTION_KEY is set, its value takes precedence over master.key. Losing these secrets can prevent recovery. Backups made by older receivers still require separate protection.
+
+### Recovery drill
+
+Use a fresh private staging directory on an isolated machine. Check that the archive comes from trusted storage. Decrypt successfully before opening or extracting the tar.
+
+```sh
+umask 077
+openssl cms -decrypt -binary -inform DER -in "$ARCHIVE" -inkey "$RECOVERY_PRIVATE_KEY" -out snapshot.tar &&
+  tar -tf snapshot.tar
+```
+
+Check manifest.json and the expected database paths. Extract to an empty staging directory. Run PRAGMA integrity_check for every database. Verify the SHA-256 of the separately saved master key against the manifest and restore it as master.key if the file-based key was used. Preserve users/<id>/g-sign.db and root g-sign.db together. Use ownership 10001:10001 and file mode 0600 for the application volume. Verify the matching application version against a copy with outbound traffic disabled before switching any live volume.
+
+Schema version 1 adds sharing preferences and report scheduling. Older application images do not enforce newly restricted coach permissions. Keep public access disabled during any manual rollback to a version without these controls. Current migrations are additive. A future incompatible migration requires a tested restoration plan before rollout.
+
+### Capacity and background jobs
+
+G_SIGN_MAX_TENANTS defaults to 32 (range 3–512). G_SIGN_SYNC_WORKERS and G_SIGN_CONNECT_WORKERS default to 2 each (range 1–32). The scheduler runs once per installation. It persists the next deadline and retry count and uses the delivery ledger to skip completed slots. It sends only the latest local slot for the current day. After a successful remote send, a crash before recording success can cause a repeat. Inspect Garmin bridge duration and success logs without recording tokens or request bodies.

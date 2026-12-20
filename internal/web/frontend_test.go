@@ -35,7 +35,7 @@ func TestEmbeddedFrontend(t *testing.T) {
 	if strings.Contains(get("/").Body.String(), `nonce="`+nonce[1]+`"`) {
 		t.Fatal("style nonce must be fresh per response")
 	}
-	if asset := get(bundle[1]); asset.Code != 200 || !strings.Contains(asset.Header().Get("Content-Type"), "javascript") {
+	if asset := get(bundle[1]); asset.Code != 200 || !strings.Contains(asset.Header().Get("Cache-Control"), "immutable") || !strings.Contains(asset.Header().Get("Content-Type"), "javascript") {
 		t.Fatalf("embedded module: %d %v", asset.Code, asset.Header())
 	}
 	for _, path := range []string{"/app.js", "/style.css", "/assets/app.js", "/src/main.tsx"} {

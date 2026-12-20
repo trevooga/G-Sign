@@ -148,3 +148,38 @@ func TestTelegramAvatarFromVerifiedProfile(t *testing.T) {
 		}
 	}
 }
+
+func TestConcurrentPublicDashboards(t *testing.T) {
+	root, e := app.New(context.Background(), app.Config{Public: true, Owner: 42, BotToken: "local-load", DataDir: t.TempDir(), Key: bytes.Repeat([]byte{9}, 32)})
+	if e != nil {
+		t.Fatal(e)
+	}
+	defer root.Close()
+	hub, e := app.NewHub(root)
+	if e != nil {
+		t.Fatal(e)
+	}
+	defer hub.Close()
+	handler := PublicHandler(hub)
+	const count = 50
+	start := make(chan struct{})
+	results := make(chan int, count)
+	for n := 0; n < count; n++ {
+		go func(uid int64) {
+			r := httptest.NewRequest("GET", "https://example.test/api/dashboard?days=30", nil)
+			r.Header.Set("X-Telegram-Init-Data", userAuth(uid, "local-load"))
+			w := httptest.NewRecorder()
+			<-start
+			handler.ServeHTTP(w, r)
+			results <- w.Code
+		}(int64(n + 100))
+	}
+	close(start)
+	codes := map[int]int{}
+	for i := 0; i < count; i++ {
+		codes[<-results]++
+	}
+	if codes[200] != count {
+		t.Fatal(codes)
+	}
+}

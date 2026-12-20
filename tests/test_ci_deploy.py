@@ -5,6 +5,7 @@ import sqlite3
 import tarfile
 import tempfile
 import unittest
+from unittest import mock
 
 spec = importlib.util.spec_from_file_location('ci_deploy', Path(__file__).parents[1] / 'deploy/ci/deploy.py')
 ci = importlib.util.module_from_spec(spec)
@@ -37,30 +38,55 @@ class DeployTests(unittest.TestCase):
             ci.safe_source(self.archive(root, 'internal/app/example.go'), root / 'out')
             self.assertEqual((root / 'out/internal/app/example.go').read_text(), 'test')
 
-    def test_backup_copies_committed_wal_data_and_key(self):
+    def test_backup_copies_committed_wal_data_and_separates_keys(self):
         with tempfile.TemporaryDirectory() as work:
             root = Path(work)
-            old_app, old_data = ci.APP, ci.DATA
-            ci.APP, ci.DATA = root / 'app', root / 'data'
-            ci.DATA.mkdir()
-            db = sqlite3.connect(ci.DATA / 'g-sign.db')
-            try:
+            with mock.patch.multiple(ci, APP=root/'app', DATA=root/'data', RECOVERY=root/'keys'):
+                tenant = ci.DATA/'users'/'99'
+                tenant.mkdir(parents=True)
+                db = sqlite3.connect(ci.DATA/'g-sign.db')
+                self.addCleanup(db.close)
                 db.execute('PRAGMA journal_mode=WAL')
                 db.execute('CREATE TABLE values_table (value TEXT)')
-                db.execute('INSERT INTO values_table VALUES (?)', ('committed',))
+                db.execute("INSERT INTO values_table VALUES ('committed')")
                 db.commit()
-                (ci.DATA / 'master.key').write_bytes(b'x' * 32)
-                dest = ci.backup('a' * 40)
-                saved = sqlite3.connect(dest / 'g-sign.db')
-                try:
-                    self.assertEqual(saved.execute('SELECT value FROM values_table').fetchone()[0], 'committed')
-                finally:
-                    saved.close()
-                self.assertEqual((dest / 'master.key').read_bytes(), b'x' * 32)
-                self.assertEqual((dest / 'master.key').stat().st_mode & 0o777, 0o600)
-            finally:
+                other = sqlite3.connect(tenant/'g-sign.db')
+                other.execute('CREATE TABLE plans (id INTEGER)')
+                other.close()
+                (ci.DATA/'master.key').write_bytes(b'x'*32)
+                dest = ci.backup('a'*40)
+                self.assertEqual(dest.stat().st_mode & 0o777, 0o600)
+                self.assertFalse(tarfile.is_tarfile(dest))
+                ci.command(['openssl', 'cms', '-decrypt', '-binary', '-inform', 'DER',
+                            '-in', str(dest), '-inkey', str(ci.RECOVERY/'backup.key'),
+                            '-out', str(root/'restore.tar')])
+                with tarfile.open(root/'restore.tar') as archive:
+                    self.assertEqual(set(archive.getnames()), {'manifest.json','g-sign.db','users/99/g-sign.db'})
+                    metadata = ci.json.load(archive.extractfile('manifest.json'))
+                    key = ci.RECOVERY/('master-'+metadata['key']+'.key')
+                    self.assertEqual(key.read_bytes(), b'x'*32)
+                    self.assertEqual(key.stat().st_mode & 0o777, 0o600)
+                    for name in metadata['databases']:
+                        target = root/'restored'/name
+                        target.parent.mkdir(parents=True, exist_ok=True)
+                        target.write_bytes(archive.extractfile(name).read())
+                        saved = sqlite3.connect(target)
+                        try:
+                            self.assertEqual(saved.execute('PRAGMA integrity_check').fetchone()[0], 'ok')
+                            if name == 'g-sign.db':
+                                self.assertEqual(saved.execute('SELECT value FROM values_table').fetchone()[0], 'committed')
+                        finally:
+                            saved.close()
                 db.close()
-                ci.APP, ci.DATA = old_app, old_data
+
+    def test_failed_snapshot_restarts_previous_image(self):
+        with mock.patch.object(ci, 'recovery_certificate'), mock.patch.object(ci, 'command') as run, \
+                mock.patch.object(ci, 'backup', side_effect=OSError()), \
+                mock.patch.object(ci, 'compose') as compose, mock.patch.object(ci, 'healthy', return_value=True):
+            with self.assertRaisesRegex(RuntimeError, 'previous image restored'):
+                ci.activate('candidate', 'a'*40)
+            self.assertEqual(run.call_args.args[0][:2], ['docker', 'stop'])
+            compose.assert_called_once_with('g-sign:ci-rollback')
 
 
 if __name__ == '__main__':

@@ -21,7 +21,7 @@ func PublicHandler(h *app.Hub) http.Handler {
 			fail(w, 401, "Откройте приложение заново через Telegram")
 			return
 		}
-		a, release, e := h.Acquire(id)
+		a, release, e := h.AcquireRequest(r.Context(), id)
 		if e != nil {
 			if e == app.ErrAccess {
 				fail(w, 403, "Доступ запрещён")

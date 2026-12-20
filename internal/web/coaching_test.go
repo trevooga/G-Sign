@@ -143,6 +143,16 @@ func TestCoachingConsentIsolationAndIdempotentAcceptance(t *testing.T) {
 	if len(revised) != 1 || revised[0].Title != "Shorter run" || revised[0].CoachID != coach.Profile.PublicID {
 		t.Fatal("replacement import failed", revised)
 	}
+	// A late offer cannot reset completion or its Garmin activity link.
+	if e = json.Unmarshal(expect(42, "POST", prefix+"/assignments", proposal, 201).Body.Bytes(), &proposed); e != nil {
+		t.Fatal(e)
+	}
+	expect(99, "PUT", "/api/plans/1/completion", `{"completed":true,"activity_id":"100"}`, 200)
+	expect(99, "PUT", fmt.Sprintf("/api/coaching/assignments/%d", proposed.ID), `{"accept":true}`, 409)
+	current, err := a.Store.Plan(1)
+	if err != nil || !current.Completed || current.CompletedActivityID != "100" {
+		t.Fatal(current, err)
+	}
 	// A second trainer can coexist; ending one relation leaves the other intact.
 	expect(100, "PUT", "/api/profile/mode", `{"trainer":true}`, 200)
 	var second struct {

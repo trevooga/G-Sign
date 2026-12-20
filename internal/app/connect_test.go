@@ -91,13 +91,23 @@ func TestDeliveryResumesPartialFailureAndIsAccountScoped(t *testing.T) {
 	if _, e := a.DeliverPlan(context.Background(), id, "42"); e == nil {
 		t.Fatal("queue failure hidden")
 	}
+	p.ID = id
+	checkState := func(want string) {
+		t.Helper()
+		published, states, e := a.PublicationStates([]model.Plan{p})
+		if e != nil || !published["1"] || states["1"] != want {
+			t.Fatal(published, states, e)
+		}
+	}
+	checkState("scheduled")
 	failQueue = false
 	d, e := a.DeliverPlan(context.Background(), id, "42")
 	if e != nil || !d.Queued || published != 1 || scheduled != 1 || queued != 2 {
 		t.Fatal(d, e, published, scheduled, queued)
 	}
-	p.ID = id
+	checkState("queued")
 	p.Date = "2026-12-16"
+	checkState("outdated")
 	a.Store.UpdatePlan(p)
 	if _, e = a.DeliverPlan(context.Background(), id, "42"); e != nil || published != 1 || scheduled != 2 {
 		t.Fatal("date edit reuploaded workout", e)

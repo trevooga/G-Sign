@@ -19,6 +19,7 @@ var ErrAccess = errors.New("Доступ запрещён")
 // The legacy owner's database and encryption key stay at their original paths.
 type Hub struct {
 	relations [256]sync.Mutex
+	available chan struct{}
 	Root      *App
 	mu        sync.Mutex
 	entries   map[int64]*tenant
@@ -44,7 +45,7 @@ func NewHub(root *App) (*Hub, error) {
 	if bridges == 0 {
 		bridges = 2
 	}
-	h := &Hub{Root: root, entries: map[int64]*tenant{}, max: capacity, syncSlots: make(chan struct{}, workers)}
+	h := &Hub{available: make(chan struct{}, capacity), Root: root, entries: map[int64]*tenant{}, max: capacity, syncSlots: make(chan struct{}, workers)}
 	h.runner = &connect.Limited{Runner: root.Connect, Slots: make(chan struct{}, bridges)}
 	root.Hub = h
 	root.Connect = h.runner
@@ -123,7 +124,21 @@ func (h *Hub) Acquire(id int64) (*App, func(), error) {
 	t.refs++
 	t.used = time.Now()
 	var once sync.Once
-	return t.app, func() { once.Do(func() { h.mu.Lock(); t.refs--; t.used = time.Now(); h.mu.Unlock() }) }, nil
+	return t.app, func() {
+		once.Do(func() {
+			h.mu.Lock()
+			t.refs--
+			t.used = time.Now()
+			notify := t.refs == 0 && len(h.entries) >= h.max && id != h.Root.Config.Owner
+			h.mu.Unlock()
+			if notify {
+				select {
+				case h.available <- struct{}{}:
+				default:
+				}
+			}
+		})
+	}, nil
 }
 
 // Bounded stripes avoid retaining a mutex per historical relationship.
@@ -155,3 +170,26 @@ func (h *Hub) Close() error {
 
 // Users are acquired only after signature verification, never from URL/body IDs.
 func (h *Hub) Context() context.Context { return h.Root.ctx }
+
+// Only top-level requests wait. Nested acquisitions must never queue while
+// holding a lease needed by another tenant. The timer also covers sync jobs
+// becoming idle without releasing a lease.
+func (h *Hub) AcquireRequest(ctx context.Context, id int64) (*App, func(), error) {
+	ctx, cancel := context.WithTimeout(ctx, 2*time.Second)
+	defer cancel()
+	for {
+		if ctx.Err() != nil {
+			return nil, nil, ErrCapacity
+		}
+		a, release, e := h.Acquire(id)
+		if e != ErrCapacity {
+			return a, release, e
+		}
+		select {
+		case <-ctx.Done():
+			return nil, nil, ErrCapacity
+		case <-h.available:
+		case <-time.After(100 * time.Millisecond):
+		}
+	}
+}

@@ -418,7 +418,7 @@ func (a *App) Snapshot(days int) (map[string]any, error) {
 		registry = a.Hub.Root.Store
 	}
 	for _, p := range plans {
-		if p.CoachID != "" {
+		if p.CoachID != "" && coachLabels[p.CoachID] == "" {
 			coach, e := registry.ProfileByPublic(p.CoachID)
 			if e == nil {
 				label := coach.Name

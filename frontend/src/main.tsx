@@ -12,7 +12,6 @@ import { Overview } from './overview';
 import { dateText } from './format';
 import { SettingsPage } from './garmin';
 import { ActionButton, Button, KeyboardTools, Result, ReturningTab } from './ui';
-const Coaching = lazy(async () => ({ default: (await import('./coaching')).Coaching }));
 import { PlanDialog, PlanEditorDialog, Workouts } from './workouts';
 import { newPlan } from './workout-model';
 import './styles.css';
@@ -23,6 +22,8 @@ import './heatmap.css';
 import './workout.css';
 import './sheet.css';
 import './workouts.css';
+
+const Coaching = lazy(async () => ({ default: (await import('./coaching')).Coaching }));
 
 const nonce = document.querySelector<HTMLMetaElement>('meta[property="csp-nonce"]')?.nonce;
 if (nonce) setNonce(nonce);

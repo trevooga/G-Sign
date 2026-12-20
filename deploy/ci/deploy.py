@@ -19,6 +19,7 @@ import urllib.parse
 import urllib.request
 
 APP = pathlib.Path('/opt/g-sign')
+RECOVERY = pathlib.Path('/etc/g-sign/recovery')
 COMPOSE = '/etc/g-sign/compose.production.yaml'
 DATA = pathlib.Path('/var/lib/docker/volumes/g-sign_gsign-data/_data')
 MAX_BUNDLE = 768 * 1024 * 1024
@@ -81,25 +82,103 @@ def safe_source(archive, destination):
                 target.chmod(0o755 if m.mode & 0o111 else 0o644)
 
 
+def recovery_certificate():
+    """Only the public certificate is required for subsequent deployments."""
+    RECOVERY.mkdir(parents=True, mode=0o700, exist_ok=True)
+    RECOVERY.chmod(0o700)
+    certificate = RECOVERY / 'backup.crt'
+    private = RECOVERY / 'backup.key'
+    if not certificate.exists():
+        if private.exists():
+            raise RuntimeError('missing backup certificate')
+        with tempfile.TemporaryDirectory(dir=RECOVERY) as work:
+            key = pathlib.Path(work) / 'private.pem'
+            cert = pathlib.Path(work) / 'public.pem'
+            command(['openssl', 'req', '-new', '-x509', '-newkey', 'rsa:3072',
+                     '-nodes', '-days', '3650', '-subj', '/CN=G-Sign recovery',
+                     '-keyout', str(key), '-out', str(cert)], stderr=subprocess.DEVNULL)
+            key.chmod(0o600)
+            os.replace(key, private)
+            os.replace(cert, certificate)
+    command(['openssl', 'x509', '-in', str(certificate), '-noout', '-checkend', '0'],
+            stdout=subprocess.DEVNULL)
+    return certificate
+
+
 def backup(sha):
-    stamp = datetime.datetime.now(datetime.timezone.utc).strftime('%Y%m%dT%H%M%SZ')
-    dest = APP / 'backups' / ('ci-'+stamp+'-'+sha[:12])
-    dest.mkdir(parents=True, mode=0o700)
-    for path in DATA.rglob('g-sign.db'):
-        target = dest / path.relative_to(DATA)
-        target.parent.mkdir(parents=True, exist_ok=True, mode=0o700)
-        source_db = sqlite3.connect('file:'+str(path)+'?mode=ro', uri=True)
-        target_db = sqlite3.connect(str(target))
-        try:
-            source_db.backup(target_db)
-        finally:
-            target_db.close()
-            source_db.close()
-        target.chmod(0o600)
-    if (DATA / 'master.key').exists():
-        shutil.copy2(DATA / 'master.key', dest / 'master.key')
-        (dest / 'master.key').chmod(0o600)
+    """The deploy receiver quiesces the sole writer before entering this function."""
+    cert = recovery_certificate()
+    stamp = datetime.datetime.now(datetime.timezone.utc).strftime('%Y%m%dT%H%M%S%fZ')
+    directory = APP / 'backups'
+    directory.mkdir(parents=True, exist_ok=True, mode=0o700)
+    dest = directory / ('ci-'+stamp+'-'+sha[:12]+'.tar.cms')
+    if not (DATA / 'g-sign.db').is_file():
+        raise RuntimeError('database volume unavailable')
+    with tempfile.TemporaryDirectory(dir=directory) as work:
+        work = pathlib.Path(work)
+        manifest = {'before': sha, 'databases': {}, 'key': 'environment'}
+        master = DATA / 'master.key'
+        if master.exists():
+            if master.is_symlink() or master.stat().st_size != 32:
+                raise RuntimeError('invalid volume key')
+            material = master.read_bytes()
+            fingerprint = hashlib.sha256(material).hexdigest()
+            saved = RECOVERY / ('master-'+fingerprint+'.key')
+            if not saved.exists():
+                with saved.open('xb') as f:
+                    os.fchmod(f.fileno(), 0o600)
+                    f.write(material)
+            if saved.read_bytes() != material:
+                raise RuntimeError('invalid recovery key')
+            manifest['key'] = fingerprint
+        with tarfile.open(work/'snapshot.tar', 'w') as archive:
+            for path in sorted(DATA.rglob('g-sign.db')):
+                name = path.relative_to(DATA).as_posix()
+                if path.is_symlink() or not re.fullmatch(r'(users/[1-9][0-9]*/)?g-sign\.db', name):
+                    raise ValueError('unexpected database path')
+                target = work/'snapshot.db'
+                source_db = sqlite3.connect(path.as_uri()+'?mode=ro', uri=True)
+                target_db = sqlite3.connect(target)
+                try:
+                    source_db.backup(target_db)
+                    if target_db.execute('PRAGMA quick_check').fetchall() != [('ok',)]:
+                        raise ValueError('snapshot integrity')
+                    manifest['databases'][name] = target_db.execute('PRAGMA user_version').fetchone()[0]
+                finally:
+                    target_db.close()
+                    source_db.close()
+                target.chmod(0o600)
+                archive.add(target, arcname=name)
+                target.unlink()
+            (work/'manifest.json').write_text(json.dumps(manifest))
+            archive.add(work/'manifest.json', arcname='manifest.json')
+        encrypted = work/'snapshot.cms'
+        command(['openssl', 'cms', '-encrypt', '-binary', '-aes-256-gcm', '-outform', 'DER',
+                 '-in', str(work/'snapshot.tar'), '-out', str(encrypted), str(cert)])
+        encrypted.chmod(0o600)
+        os.replace(encrypted, dest)
     return dest
+
+
+def activate(tag, sha):
+    # All tenants share one writer container. Stop it only after image loading.
+    recovery_certificate()
+    try:
+        command(['docker', 'stop', '--time', '20', 'g-sign-g-sign-1'])
+        backup(sha)
+        compose(tag)
+        for _ in range(20):
+            if healthy():
+                return
+            time.sleep(2)
+        raise RuntimeError('health failed')
+    except Exception:
+        compose('g-sign:ci-rollback')
+        for _ in range(20):
+            if healthy():
+                raise RuntimeError('deployment failed; previous image restored')
+            time.sleep(2)
+        raise RuntimeError('rollback health failed')
 
 
 def deploy(sha):
@@ -143,22 +222,9 @@ def deploy(sha):
         staged.mkdir()
         safe_source(work/'source.tar.gz', staged)
         previous = json_command(['docker', 'inspect', 'g-sign-g-sign-1'])[0]['Image']
-        backup(sha)
         command(['docker', 'tag', previous, 'g-sign:ci-rollback'])
         command(['docker', 'load', '--input', str(work/'image.tar.gz')])
-        try:
-            compose(tag)
-            ready = False
-            for _ in range(20):
-                if healthy():
-                    ready = True
-                    break
-                time.sleep(2)
-            if not ready:
-                raise RuntimeError('health failed')
-        except Exception:
-            compose('g-sign:ci-rollback')
-            raise RuntimeError('deployment failed; previous image restored')
+        activate(tag, sha)
         # Only application source is refreshed; environment, databases and
         # root-owned deployment infrastructure are outside the archive contract.
         for path in staged.rglob('*'):
